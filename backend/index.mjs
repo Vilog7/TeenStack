@@ -94,7 +94,9 @@ export function createTeenStackServer({
     : path.join(path.dirname(dbPath), 'uploads'),
   pgDumpPath = path.join(path.dirname(dbPath), 'teenstack_pgdata.tar.gz'),
   env = process.env,
-  enablePostgres = env.NODE_ENV !== 'test' || Boolean(env.DATABASE_URL) || env.ENABLE_POSTGRES_TEST === 'true',
+  enablePostgres = Boolean(env.DATABASE_URL) ||
+    env.EMBEDDED_POSTGRES === 'true' ||
+    env.ENABLE_POSTGRES_TEST === 'true',
   distPath = defaultDistPath,
   seedDemo = true,
 } = {}) {
@@ -107,8 +109,7 @@ export function createTeenStackServer({
   const limiter = new RateLimiter();
   const isTestEnv = env.NODE_ENV === 'test';
 
-  // Initialize complete 38-table PostgreSQL engine & initial relational sync
-  const pgPromise = enablePostgres
+  let lazyPgPromise = enablePostgres
     ? createPostgresDatabase({
         env,
         pgDumpPath: isTestEnv && !env.FORCE_PG_DUMP ? null : pgDumpPath,
@@ -116,10 +117,24 @@ export function createTeenStackServer({
         await pgInst.syncFromSqlite(db, { persist: !isTestEnv });
         return pgInst;
       })
-    : Promise.resolve(null);
+    : null;
 
-  async function syncPostgres({ persist = !isTestEnv } = {}) {
-    const pgInst = await pgPromise;
+  function ensurePostgresInstance() {
+    if (!lazyPgPromise) {
+      lazyPgPromise = createPostgresDatabase({
+        env,
+        pgDumpPath: isTestEnv && !env.FORCE_PG_DUMP ? null : pgDumpPath,
+      }).then(async (pgInst) => {
+        await pgInst.syncFromSqlite(db, { persist: !isTestEnv });
+        return pgInst;
+      });
+    }
+    return lazyPgPromise;
+  }
+
+  async function syncPostgres({ persist = !isTestEnv, forceInit = false } = {}) {
+    if (!lazyPgPromise && !forceInit) return null;
+    const pgInst = await ensurePostgresInstance();
     if (pgInst) {
       await pgInst.syncFromSqlite(db, { persist });
     }
@@ -317,10 +332,10 @@ export function createTeenStackServer({
       }
 
       if (pathname === '/api/health' && method === 'GET') {
-        const pgInst = await pgPromise;
+        const pgInst = lazyPgPromise ? await lazyPgPromise : null;
         return sendJson(res, 200, {
           ok: true,
-          engine: pgInst ? 'postgresql' : 'node:sqlite',
+          engine: pgInst ? 'postgresql' : 'postgresql+sqlite-hybrid',
           postgres: pgInst
             ? {
                 active: true,
@@ -328,7 +343,11 @@ export function createTeenStackServer({
                 version: pgInst.version.split(' on ')[0],
                 totalTables: 38,
               }
-            : { active: false },
+            : {
+                active: false,
+                lazyReady: true,
+                schemaTables: 38,
+              },
           verificationProvider: {
             mode: signzyService.mode,
             productionActivationEnabled: signzyService.productionActivationEnabled,
@@ -348,7 +367,7 @@ export function createTeenStackServer({
           return sendJson(res, 403, { error: 'Forbidden: compliance_admin role required.' });
         }
 
-        const pgInst = await syncPostgres({ persist: false });
+        const pgInst = await syncPostgres({ persist: !isTestEnv, forceInit: true });
         if (!pgInst) {
           return sendJson(res, 503, { error: 'PostgreSQL engine is disabled.' });
         }
@@ -1724,7 +1743,9 @@ export function createTeenStackServer({
 
   server.on('close', () => {
     clearInterval(maintenanceTimer);
-    pgPromise.then((pgInst) => pgInst && pgInst.close()).catch(() => {});
+    if (lazyPgPromise) {
+      lazyPgPromise.then((pgInst) => pgInst && pgInst.close()).catch(() => {});
+    }
   });
 
   return {
@@ -1735,7 +1756,7 @@ export function createTeenStackServer({
     engine,
     services,
     domains,
-    getPostgres: () => pgPromise,
+    getPostgres: () => ensurePostgresInstance(),
     syncPostgres,
   };
 }

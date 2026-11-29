@@ -6,11 +6,11 @@
   "scripts": {
     "dev": "node backend/dev.mjs",
     "dev:web": "vite --config frontend/vite.config.ts --port 5173",
-    "dev:api": "node --no-warnings backend/index.mjs",
-    "db:migrate": "node --no-warnings database/postgresql/migrate.mjs",
-    "test": "node --no-warnings --test backend/tests/postgres_database.test.mjs backend/tests/verification.test.mjs backend/tests/platform_domains.test.mjs backend/tests/backend_completion.test.mjs",
+    "dev:api": "node --liftoff-only --no-warnings backend/index.mjs",
+    "db:migrate": "node --liftoff-only --no-warnings database/postgresql/migrate.mjs",
+    "test": "node --liftoff-only --no-warnings --test backend/tests/postgres_database.test.mjs backend/tests/verification.test.mjs backend/tests/platform_domains.test.mjs backend/tests/backend_completion.test.mjs",
     "build": "tsc -b frontend/tsconfig.json && vite build --config frontend/vite.config.ts",
-    "start": "node --no-warnings backend/index.mjs"
+    "start": "node --liftoff-only --no-warnings backend/index.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.0",
