@@ -9,6 +9,7 @@ const __dirname = path.dirname(__filename);
 
 const SCHEMA_001_PATH = path.join(__dirname, 'postgresql', '001_teenstack_complete_schema.sql');
 const TRIGGERS_002_PATH = path.join(__dirname, 'postgresql', '002_triggers_and_views.sql');
+const EXTENSION_003_PATH = path.join(__dirname, 'postgresql', '003_communities_toins_shop_postgres.sql');
 
 function safeJsonParse(raw, fallback) {
   try {
@@ -97,9 +98,10 @@ export async function createPostgresDatabase({
     fs.writeFileSync(pgDumpPath, buf);
   }
 
-  // Apply complete 38-table PostgreSQL DDL + PL/pgSQL triggers + views
+  // Apply complete 66-table PostgreSQL DDL + PL/pgSQL triggers + views
   await exec(fs.readFileSync(SCHEMA_001_PATH, 'utf8'));
   await exec(fs.readFileSync(TRIGGERS_002_PATH, 'utf8'));
+  await exec(fs.readFileSync(EXTENSION_003_PATH, 'utf8'));
 
   const verRes = await query('SELECT version() AS version');
   const pgVersion = verRes.rows[0]?.version || 'PostgreSQL';
@@ -981,6 +983,380 @@ export async function createPostgresDatabase({
               toIsoOrNull(r.reviewed_at),
               toIsoOrNull(r.created_at) || new Date().toISOString(),
             ]
+          );
+        }
+
+        // 10. Communities, Toins Economy (Ƭ) & Unified Shop Synchronization
+        await query('DELETE FROM communities');
+        for (const cm of sqliteDb.prepare('SELECT * FROM communities').all()) {
+          if (!userIdSet.has(cm.owner_id)) continue;
+          await query(
+            `INSERT INTO communities (
+               id, owner_id, name, slug, description, category, icon_url, banner_url,
+               visibility, rules_text, approval_required, is_trending, is_archived, members_count, last_activity_at, created_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::timestamptz,$16::timestamptz)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              cm.id,
+              cm.owner_id,
+              cm.name,
+              cm.slug,
+              cm.description || '',
+              cm.category,
+              cm.icon_url || '',
+              cm.banner_url || '',
+              cm.visibility || 'public',
+              cm.rules_text || '',
+              Boolean(cm.approval_required),
+              Boolean(cm.is_trending),
+              Boolean(cm.is_archived),
+              Number(cm.members_count) || 1,
+              toIsoOrNull(cm.last_activity_at) || new Date().toISOString(),
+              toIsoOrNull(cm.created_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const cr of sqliteDb.prepare('SELECT * FROM community_roles').all()) {
+          await query(
+            `INSERT INTO community_roles (id, community_id, role_key, display_name, color_hex, permissions, priority)
+             VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7) ON CONFLICT (id) DO NOTHING`,
+            [
+              cr.id,
+              cr.community_id,
+              cr.role_key,
+              cr.display_name,
+              cr.color_hex,
+              JSON.stringify(safeJsonParse(cr.permissions_json, {})),
+              Number(cr.priority) || 0,
+            ]
+          );
+        }
+
+        for (const m of sqliteDb.prepare('SELECT * FROM community_members').all()) {
+          if (!userIdSet.has(m.user_id)) continue;
+          await query(
+            `INSERT INTO community_members (community_id, user_id, role, membership_status, notifications_level, channel_reads, joined_at)
+             VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::timestamptz) ON CONFLICT DO NOTHING`,
+            [
+              m.community_id,
+              m.user_id,
+              m.role,
+              m.membership_status,
+              m.notifications_level,
+              JSON.stringify(safeJsonParse(m.channel_reads_json, {})),
+              toIsoOrNull(m.joined_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const ch of sqliteDb.prepare('SELECT * FROM community_channels').all()) {
+          await query(
+            `INSERT INTO community_channels (id, community_id, name, slug, channel_type, topic, sort_order, is_archived, slowmode_seconds, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz) ON CONFLICT (id) DO NOTHING`,
+            [
+              ch.id,
+              ch.community_id,
+              ch.name,
+              ch.slug,
+              ch.channel_type,
+              ch.topic || '',
+              Number(ch.sort_order) || 0,
+              Boolean(ch.is_archived),
+              Number(ch.slowmode_seconds) || 0,
+              toIsoOrNull(ch.created_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const msg of sqliteDb.prepare('SELECT * FROM community_messages ORDER BY datetime(created_at) ASC').all()) {
+          if (!userIdSet.has(msg.sender_id)) continue;
+          await query(
+            `INSERT INTO community_messages (
+               id, community_id, channel_id, sender_id, sender_name, sender_handle, sender_avatar, sender_role,
+               parent_message_id, reply_to_id, content, code_language, mentions, is_pinned, is_helpful_answer, edited_at, deleted_at, created_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::text[],$14,$15,$16::timestamptz,$17::timestamptz,$18::timestamptz)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              msg.id,
+              msg.community_id,
+              msg.channel_id,
+              msg.sender_id,
+              msg.sender_name,
+              msg.sender_handle,
+              msg.sender_avatar,
+              msg.sender_role,
+              msg.parent_message_id || null,
+              msg.reply_to_id || null,
+              msg.content,
+              msg.code_language || '',
+              safeJsonParse(msg.mentions_json, []).map(String),
+              Boolean(msg.is_pinned),
+              Boolean(msg.is_helpful_answer),
+              toIsoOrNull(msg.edited_at),
+              toIsoOrNull(msg.deleted_at),
+              toIsoOrNull(msg.created_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const mr of sqliteDb.prepare('SELECT * FROM message_reactions').all()) {
+          if (!userIdSet.has(mr.user_id)) continue;
+          await query(
+            `INSERT INTO message_reactions (message_id, user_id, emoji, created_at)
+             VALUES ($1,$2,$3,$4::timestamptz) ON CONFLICT DO NOTHING`,
+            [mr.message_id, mr.user_id, mr.emoji, toIsoOrNull(mr.created_at) || new Date().toISOString()]
+          );
+        }
+
+        // Clear ecosystem child tables in strict reverse-FK order before syncing parent tables
+        await query('DELETE FROM equipped_cosmetics');
+        await query('DELETE FROM digital_inventory');
+        await query('DELETE FROM reward_verifications');
+        await query('DELETE FROM reward_claims');
+        await query('DELETE FROM reward_events');
+        await query('DELETE FROM refunds');
+        await query('DELETE FROM shipment_records');
+        await query('DELETE FROM payment_records');
+        await query('DELETE FROM order_items');
+        await query('DELETE FROM orders');
+        await query('DELETE FROM toins_transactions');
+        await query('DELETE FROM toins_wallets');
+        await query('DELETE FROM physical_inventory');
+        await query('DELETE FROM digital_product_assets');
+        await query('DELETE FROM shop_products');
+        await query('DELETE FROM shop_categories');
+        await query('DELETE FROM reward_rules');
+        for (const rr of sqliteDb.prepare('SELECT * FROM reward_rules').all()) {
+          await query(
+            `INSERT INTO reward_rules (rule_code, title, description, category, toins_amount, daily_limit_count, weekly_limit_count, cooldown_seconds, is_active, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz) ON CONFLICT (rule_code) DO NOTHING`,
+            [
+              rr.rule_code,
+              rr.title,
+              rr.description,
+              rr.category,
+              Number(rr.toins_amount) || 0,
+              Number(rr.daily_limit_count) || 5,
+              Number(rr.weekly_limit_count) || 25,
+              Number(rr.cooldown_seconds) || 15,
+              Boolean(rr.is_active),
+              toIsoOrNull(rr.updated_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        await query('DELETE FROM toins_economy_config');
+        for (const ec of sqliteDb.prepare('SELECT * FROM toins_economy_config').all()) {
+          await query(
+            `INSERT INTO toins_economy_config (config_key, daily_earn_cap, weekly_earn_cap, max_wallet_balance, promo_multiplier, promo_campaign_name, reward_expiration_days, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::timestamptz) ON CONFLICT (config_key) DO NOTHING`,
+            [
+              ec.config_key,
+              Number(ec.daily_earn_cap) || 300,
+              Number(ec.weekly_earn_cap) || 1500,
+              Number(ec.max_wallet_balance) || 50000,
+              Number(ec.promo_multiplier) || 1.0,
+              ec.promo_campaign_name || '',
+              Number(ec.reward_expiration_days) || 0,
+              toIsoOrNull(ec.updated_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const w of sqliteDb.prepare('SELECT * FROM toins_wallets').all()) {
+          if (!userIdSet.has(w.user_id)) continue;
+          await query(
+            `INSERT INTO toins_wallets (user_id, available_balance, lifetime_earned, lifetime_spent, pending_balance, wallet_status, streak_days, last_streak_date, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz) ON CONFLICT (user_id) DO NOTHING`,
+            [
+              w.user_id,
+              Number(w.available_balance) || 0,
+              Number(w.lifetime_earned) || 0,
+              Number(w.lifetime_spent) || 0,
+              Number(w.pending_balance) || 0,
+              w.wallet_status || 'ELIGIBLE',
+              Number(w.streak_days) || 0,
+              w.last_streak_date || '',
+              toIsoOrNull(w.updated_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const tx of sqliteDb.prepare('SELECT * FROM toins_transactions ORDER BY datetime(created_at) ASC').all()) {
+          if (!userIdSet.has(tx.user_id)) continue;
+          await query(
+            `INSERT INTO toins_transactions (
+               id, user_id, tx_type, category, amount, direction, balance_after,
+               source_event, source_ref, status, idempotency_key, reversed_by_tx_id, audit, created_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::timestamptz) ON CONFLICT (id) DO NOTHING`,
+            [
+              tx.id,
+              tx.user_id,
+              tx.tx_type,
+              tx.category,
+              Number(tx.amount),
+              Number(tx.direction),
+              Number(tx.balance_after),
+              tx.source_event,
+              tx.source_ref || '',
+              tx.status,
+              tx.idempotency_key,
+              tx.reversed_by_tx_id || null,
+              JSON.stringify(safeJsonParse(tx.audit_json, {})),
+              toIsoOrNull(tx.created_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const clm of sqliteDb.prepare('SELECT * FROM reward_claims').all()) {
+          if (!userIdSet.has(clm.user_id)) continue;
+          await query(
+            `INSERT INTO reward_claims (id, user_id, rule_code, source_ref, transaction_id, amount_awarded, claimed_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz) ON CONFLICT (id) DO NOTHING`,
+            [
+              clm.id,
+              clm.user_id,
+              clm.rule_code,
+              clm.source_ref,
+              clm.transaction_id,
+              Number(clm.amount_awarded),
+              toIsoOrNull(clm.claimed_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const sc of sqliteDb.prepare('SELECT * FROM shop_categories').all()) {
+          await query(
+            `INSERT INTO shop_categories (id, slug, name, product_kind, description, sort_order)
+             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,
+            [sc.id, sc.slug, sc.name, sc.product_kind, sc.description || '', Number(sc.sort_order) || 0]
+          );
+        }
+
+        for (const sp of sqliteDb.prepare('SELECT * FROM shop_products').all()) {
+          await query(
+            `INSERT INTO shop_products (
+               id, category_id, product_kind, slug, name, description, image_url, gallery,
+               toins_price, inr_price, brand, seller_name, specs, compatibility_info,
+               delivery_estimate, return_policy, warranty_info, availability_status, expires_at,
+               featured, purchases_count, created_at, updated_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17,$18,$19::timestamptz,$20,$21,$22::timestamptz,$23::timestamptz)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              sp.id,
+              sp.category_id,
+              sp.product_kind,
+              sp.slug,
+              sp.name,
+              sp.description,
+              sp.image_url || '',
+              JSON.stringify(safeJsonParse(sp.gallery_json, [])),
+              sp.toins_price ?? null,
+              sp.inr_price ?? null,
+              sp.brand,
+              sp.seller_name,
+              JSON.stringify(safeJsonParse(sp.specs_json, {})),
+              sp.compatibility_info || '',
+              sp.delivery_estimate || '',
+              sp.return_policy || '',
+              sp.warranty_info || '',
+              sp.availability_status,
+              toIsoOrNull(sp.expires_at),
+              Boolean(sp.featured),
+              Number(sp.purchases_count) || 0,
+              toIsoOrNull(sp.created_at) || new Date().toISOString(),
+              toIsoOrNull(sp.updated_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const da of sqliteDb.prepare('SELECT * FROM digital_product_assets').all()) {
+          await query(
+            `INSERT INTO digital_product_assets (product_id, cosmetic_slot, preview_theme, rarity)
+             VALUES ($1,$2,$3::jsonb,$4) ON CONFLICT (product_id) DO NOTHING`,
+            [
+              da.product_id,
+              da.cosmetic_slot,
+              JSON.stringify(safeJsonParse(da.preview_theme_json, {})),
+              da.rarity || 'EPIC',
+            ]
+          );
+        }
+
+        for (const pi of sqliteDb.prepare('SELECT * FROM physical_inventory').all()) {
+          await query(
+            `INSERT INTO physical_inventory (product_id, stock_qty, reserved_qty, sku, updated_at)
+             VALUES ($1,$2,$3,$4,$5::timestamptz) ON CONFLICT (product_id) DO NOTHING`,
+            [
+              pi.product_id,
+              Number(pi.stock_qty) || 0,
+              Number(pi.reserved_qty) || 0,
+              pi.sku,
+              toIsoOrNull(pi.updated_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const di of sqliteDb.prepare('SELECT * FROM digital_inventory').all()) {
+          if (!userIdSet.has(di.user_id)) continue;
+          await query(
+            `INSERT INTO digital_inventory (id, user_id, product_id, transaction_id, acquired_at, expires_at)
+             VALUES ($1,$2,$3,$4,$5::timestamptz,$6::timestamptz) ON CONFLICT (id) DO NOTHING`,
+            [
+              di.id,
+              di.user_id,
+              di.product_id,
+              di.transaction_id,
+              toIsoOrNull(di.acquired_at) || new Date().toISOString(),
+              toIsoOrNull(di.expires_at),
+            ]
+          );
+        }
+
+        for (const eq of sqliteDb.prepare('SELECT * FROM equipped_cosmetics').all()) {
+          if (!userIdSet.has(eq.user_id)) continue;
+          await query(
+            `INSERT INTO equipped_cosmetics (user_id, cosmetic_slot, product_id, equipped_at)
+             VALUES ($1,$2,$3,$4::timestamptz) ON CONFLICT (user_id, cosmetic_slot) DO NOTHING`,
+            [eq.user_id, eq.cosmetic_slot, eq.product_id, toIsoOrNull(eq.equipped_at) || new Date().toISOString()]
+          );
+        }
+
+        for (const ord of sqliteDb.prepare('SELECT * FROM orders').all()) {
+          if (!userIdSet.has(ord.user_id)) continue;
+          await query(
+            `INSERT INTO orders (
+               id, user_id, order_status, subtotal_inr, shipping_inr, total_inr,
+               requires_guardian_approval, guardian_approval_token_hash, guardian_approved_at,
+               guardian_email_masked, shipping_address_enc, checkout_session_id, idempotency_key, created_at, updated_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz,$10,$11,$12,$13,$14::timestamptz,$15::timestamptz)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              ord.id,
+              ord.user_id,
+              ord.order_status,
+              Number(ord.subtotal_inr),
+              Number(ord.shipping_inr) || 0,
+              Number(ord.total_inr),
+              Boolean(ord.requires_guardian_approval),
+              ord.guardian_approval_token_hash || null,
+              toIsoOrNull(ord.guardian_approved_at),
+              ord.guardian_email_masked || '',
+              ord.shipping_address_enc || '',
+              ord.checkout_session_id || null,
+              ord.idempotency_key,
+              toIsoOrNull(ord.created_at) || new Date().toISOString(),
+              toIsoOrNull(ord.updated_at) || new Date().toISOString(),
+            ]
+          );
+        }
+
+        for (const oi of sqliteDb.prepare('SELECT * FROM order_items').all()) {
+          await query(
+            `INSERT INTO order_items (id, order_id, product_id, product_title, quantity, unit_price_inr, line_total_inr)
+             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
+            [oi.id, oi.order_id, oi.product_id, oi.product_title, Number(oi.quantity), Number(oi.unit_price_inr), Number(oi.line_total_inr)]
           );
         }
 

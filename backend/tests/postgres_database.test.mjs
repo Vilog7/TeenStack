@@ -54,25 +54,30 @@ async function startPostgresTestServer({ tmpDir: existingTmp = null, persistDump
   return { ...ctx, tmpDir, pgDumpPath, apiCall, closeOnly, cleanup };
 }
 
-test('1. PostgreSQL Schema Completeness: 38 Tables, 16 Custom ENUMs, Views & Seeded Relational Data', async () => {
+test('1. PostgreSQL Schema Completeness: 66 Tables, 16 Custom ENUMs, Views & Seeded Relational Data', async () => {
   const h = await startPostgresTestServer();
   try {
     const health = await h.apiCall('/api/health');
     assert.equal(health.status, 200);
     assert.equal(health.data.engine, 'postgresql');
     assert.equal(health.data.postgres.active, true);
-    assert.equal(health.data.postgres.totalTables, 38);
+    assert.equal(health.data.postgres.totalTables, 66);
 
     const overview = await h.apiCall('/api/admin/database/postgres-overview', {
       headers: { 'x-compliance-admin-key': 'adm_pg_overview_key_2026' },
     });
     assert.equal(overview.status, 200);
-    assert.equal(overview.data.totalTables, 38, 'Must contain all 38 normalized PostgreSQL tables');
+    assert.equal(overview.data.totalTables, 66, 'Must contain all 66 normalized PostgreSQL tables');
     assert.equal(overview.data.totalViews, 2, 'Must contain analytical PostgreSQL views');
     assert.equal(overview.data.totalEnums, 16, 'Must contain all 16 PostgreSQL ENUM types');
 
-    // Verify seeded data across normalized tables
+    // Verify seeded data across normalized core + ecosystem tables
     assert.ok(overview.data.tables.users >= 6);
+    assert.ok(overview.data.tables.communities >= 5);
+    assert.ok(overview.data.tables.toins_wallets >= 1);
+    assert.ok(overview.data.tables.toins_transactions >= 4);
+    assert.ok(overview.data.tables.reward_rules >= 8);
+    assert.ok(overview.data.tables.shop_products >= 12);
     assert.ok(overview.data.tables.user_profiles >= 6);
     assert.ok(overview.data.tables.user_privacy_settings >= 6);
     assert.ok(overview.data.tables.user_skills >= 20);

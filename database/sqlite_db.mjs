@@ -10,6 +10,13 @@ import {
   SEED_CHAT_THREADS,
   SEED_MESSAGES,
 } from './seed_data.mjs';
+import {
+  DEFAULT_REWARD_RULES,
+  DEFAULT_SHOP_CATEGORIES,
+  SEED_COMMUNITIES,
+  SEED_DIGITAL_PRODUCTS,
+  SEED_PHYSICAL_PRODUCTS,
+} from './ecosystem_seed_data.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,6 +24,7 @@ const __dirname = path.dirname(__filename);
 const MIGRATION_001_PATH = path.join(__dirname, 'sqlite', 'migrations', '001_signzy_verification_schema.sql');
 const MIGRATION_002_PATH = path.join(__dirname, 'sqlite', 'migrations', '002_full_platform_domains.sql');
 const MIGRATION_003_PATH = path.join(__dirname, 'sqlite', 'migrations', '003_media_safety_and_lifecycle.sql');
+const MIGRATION_004_PATH = path.join(__dirname, 'sqlite', 'migrations', '004_communities_toins_shop.sql');
 
 function ensureColumn(db, tableName, columnName, columnDef) {
   const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
@@ -125,6 +133,12 @@ export function initializeDatabase({ dbPath, cryptoCtx, seedDemo = true }) {
 
   // Run Migration 003: Media Assets, User Blocks & Safety Moderation
   db.exec(fs.readFileSync(MIGRATION_003_PATH, 'utf8'));
+
+  // Run Migration 004: Communities, Toins Virtual Economy & Unified Shop
+  db.exec(fs.readFileSync(MIGRATION_004_PATH, 'utf8'));
+
+  // Always seed baseline configurable Toins reward rules, economy caps, and shop category taxonomy
+  seedBaselineEconomyAndCategories(db);
 
   // Upgrade any pre-existing legacy rows so PII is encrypted at rest and lookup hashes are populated
   const allUsers = db.prepare('SELECT * FROM users').all();
@@ -722,6 +736,455 @@ function seedFullPlatformEcosystem(db, cryptoCtx) {
         0,
         new Date(Date.now() - 1000 * 60 * 120).toISOString()
       );
+    }
+
+    // 7. Seed Dev Compliance Admin + Communities + Demo Toins Ledger + Digital & Physical Shop
+    seedCommunitiesToinsAndShopDevData(db, cryptoCtx, nowIso);
+  }
+}
+
+function seedBaselineEconomyAndCategories(db) {
+  const nowIso = new Date().toISOString();
+
+  db.prepare(`
+    INSERT OR IGNORE INTO toins_economy_config (
+      config_key, daily_earn_cap, weekly_earn_cap, max_wallet_balance, promo_multiplier, promo_campaign_name, reward_expiration_days, updated_at
+    ) VALUES ('global', 300, 1500, 50000, 1.0, '', 0, ?)
+  `).run(nowIso);
+
+  const insRule = db.prepare(`
+    INSERT OR IGNORE INTO reward_rules (
+      rule_code, title, description, category, toins_amount, daily_limit_count, weekly_limit_count, cooldown_seconds, is_active, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+  `);
+  for (const r of DEFAULT_REWARD_RULES) {
+    insRule.run(
+      r.ruleCode,
+      r.title,
+      r.description,
+      r.category,
+      r.toinsAmount,
+      r.dailyLimitCount,
+      r.weeklyLimitCount,
+      r.cooldownSeconds,
+      nowIso
+    );
+  }
+
+  const insCat = db.prepare(`
+    INSERT OR IGNORE INTO shop_categories (id, slug, name, product_kind, description, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  for (const cat of DEFAULT_SHOP_CATEGORIES) {
+    insCat.run(cat.id, cat.slug, cat.name, cat.productKind, cat.description, cat.sortOrder);
+  }
+}
+
+function seedCommunitiesToinsAndShopDevData(db, cryptoCtx, nowIso) {
+  // 1. Seed Dev Compliance Admin User (non-prod only)
+  const adminExists = db.prepare("SELECT id FROM users WHERE id = 'usr-admin-compliance'").get();
+  if (!adminExists) {
+    const adminEmail = 'admin@teenstack.edu';
+    const adminMobile = '+91 98201 99000';
+    db.prepare(`
+      INSERT INTO users (
+        id, full_name, username, email, email_lookup_hash, mobile, mobile_lookup_hash,
+        password_hash, declared_dob, verified_age_band, account_status, role,
+        age, marketing_opt_in, onboarding_step, onboarding_completed, profile_json, last_active_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'VERIFIED_18_PLUS', 'ACTIVE', 'compliance_admin', 28, 0, 5, 1, ?, ?, ?)
+    `).run(
+      'usr-admin-compliance',
+      'TeenStack Trust & Safety Admin',
+      'trust_admin',
+      cryptoCtx.encryptPII(adminEmail),
+      cryptoCtx.blindIndex('email', normalizeEmail(adminEmail)),
+      cryptoCtx.encryptPII(adminMobile),
+      cryptoCtx.blindIndex('mobile', normalizeMobile(adminMobile)),
+      hashPassword('AdminStack@2026'),
+      cryptoCtx.encryptPII('1998-04-12'),
+      JSON.stringify({
+        school: 'TeenStack Governance & Safety',
+        educationLevel: 'Platform Administrator',
+        avatarPreset: 'emerald-scholar',
+        bio: 'TeenStack Trust, Safety, Economy & Marketplace Governance.',
+        skills: ['Safety Moderation', 'DPDP Compliance', 'Economy Audits'],
+        generatedTags: ['#TrustAndSafety'],
+        subjects: ['Platform Governance'],
+        portfolioProjects: [],
+        achievements: [],
+        competitions: [],
+        privacy: {
+          profileVisibility: 'students_only',
+          dmPermission: 'connections_only',
+          hideContactInfo: true,
+          guardianEmail: '',
+          contentSafetyFilter: true,
+        },
+      }),
+      nowIso,
+      nowIso
+    );
+  }
+
+  // 2. Seed Discord-Inspired Communities, Roles, Channels, Members & Initial Messages
+  const commCount = db.prepare('SELECT COUNT(*) as c FROM communities').get().c;
+  if (commCount === 0) {
+    const insComm = db.prepare(`
+      INSERT INTO communities (
+        id, owner_id, name, slug, description, category, icon_url, banner_url,
+        visibility, rules_text, approval_required, is_trending, is_archived, members_count, last_activity_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+    `);
+    const insRole = db.prepare(`
+      INSERT INTO community_roles (id, community_id, role_key, display_name, color_hex, permissions_json, priority)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insChan = db.prepare(`
+      INSERT INTO community_channels (id, community_id, name, slug, channel_type, topic, sort_order, is_archived, slowmode_seconds, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+    `);
+    const insMem = db.prepare(`
+      INSERT OR IGNORE INTO community_members (community_id, user_id, role, membership_status, notifications_level, channel_reads_json, joined_at)
+      VALUES (?, ?, ?, 'ACTIVE', 'all', '{}', ?)
+    `);
+
+    for (const c of SEED_COMMUNITIES) {
+      const ownerExists = db.prepare('SELECT id FROM users WHERE id = ?').get(c.ownerId);
+      if (!ownerExists) continue;
+
+      insComm.run(
+        c.id,
+        c.ownerId,
+        c.name,
+        c.slug,
+        c.description,
+        c.category,
+        c.iconUrl,
+        c.bannerUrl,
+        c.visibility,
+        c.rulesText,
+        c.approvalRequired,
+        c.isTrending,
+        c.initialMembers.length,
+        nowIso,
+        nowIso
+      );
+
+      const defaultRoles = [
+        ['owner', 'Founder', '#743BFF', { manageCommunity: true, manageChannels: true, moderate: true, pin: true }, 100],
+        ['admin', 'Administrator', '#258BFF', { manageChannels: true, moderate: true, pin: true }, 80],
+        ['moderator', 'Moderator', '#27D9D0', { moderate: true, pin: true }, 50],
+        ['member', 'Builder', '#A5A9BC', { post: true, react: true }, 10],
+      ];
+      for (const [rk, dn, hex, perms, prio] of defaultRoles) {
+        insRole.run(`${c.id}:role:${rk}`, c.id, rk, dn, hex, JSON.stringify(perms), prio);
+      }
+
+      c.channels.forEach((ch, idx) => {
+        insChan.run(`${c.id}:ch:${ch.slug}`, c.id, ch.name, ch.slug, ch.type, ch.topic, idx, nowIso);
+      });
+
+      for (const m of c.initialMembers) {
+        const uExists = db.prepare('SELECT id FROM users WHERE id = ?').get(m.userId);
+        if (uExists) {
+          insMem.run(c.id, m.userId, m.role, nowIso);
+        }
+      }
+    }
+
+    // Seed rich starter messages inside AI Developers & India Teen Hackathons
+    const insMsg = db.prepare(`
+      INSERT INTO community_messages (
+        id, community_id, channel_id, sender_id, sender_name, sender_handle, sender_avatar, sender_role,
+        parent_message_id, reply_to_id, content, code_language, mentions_json, is_pinned, is_helpful_answer, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const starterMessages = [
+      {
+        id: 'cmsg-ai-1',
+        commId: 'comm-ai-devs',
+        chanId: 'comm-ai-devs:ch:announcements',
+        senderId: 'peer-zara',
+        senderName: 'Zara Al-Mansoor',
+        senderHandle: '@zara_ml',
+        senderAvatar: 'amber-innovator',
+        role: 'owner',
+        content:
+          'Welcome to **AI Developers**! Drop your current ML build in #introductions and join Friday’s live PyTorch profiling sprint. Helping peers in #questions awards **+10 Ƭ**!',
+        codeLang: '',
+        mentions: [],
+        pinned: 1,
+        helpful: 0,
+        minsAgo: 180,
+      },
+      {
+        id: 'cmsg-ai-2',
+        commId: 'comm-ai-devs',
+        chanId: 'comm-ai-devs:ch:general',
+        senderId: 'usr-demo-arav',
+        senderName: 'Arav Sharma',
+        senderHandle: '@arav_dev',
+        senderAvatar: 'violet-coder',
+        role: 'admin',
+        content:
+          'Just benchmarked quantized ONNX inference inside a WebWorker — 14ms/frame on a school Chromebook! Sharing the minimal setup snippet below:',
+        codeLang: '',
+        mentions: [],
+        pinned: 0,
+        helpful: 0,
+        minsAgo: 75,
+      },
+      {
+        id: 'cmsg-ai-3',
+        commId: 'comm-ai-devs',
+        chanId: 'comm-ai-devs:ch:general',
+        senderId: 'usr-demo-arav',
+        senderName: 'Arav Sharma',
+        senderHandle: '@arav_dev',
+        senderAvatar: 'violet-coder',
+        role: 'admin',
+        content:
+          'const session = await ort.InferenceSession.create("./model_int8.onnx", {\n  executionProviders: ["wasm"],\n  graphOptimizationLevel: "all"\n});',
+        codeLang: 'typescript',
+        mentions: [],
+        pinned: 0,
+        helpful: 0,
+        minsAgo: 74,
+      },
+      {
+        id: 'cmsg-ai-4',
+        commId: 'comm-ai-devs',
+        chanId: 'comm-ai-devs:ch:general',
+        senderId: 'peer-maya',
+        senderName: 'Maya Lin',
+        senderHandle: '@mayalin_gfx',
+        senderAvatar: 'cyan-creator',
+        role: 'moderator',
+        replyTo: 'cmsg-ai-3',
+        content: '14ms in WASM is super clean @arav_dev! Can we pipe the tensor output straight into a WebGL texture?',
+        codeLang: '',
+        mentions: ['@arav_dev'],
+        pinned: 0,
+        helpful: 0,
+        minsAgo: 42,
+      },
+      {
+        id: 'cmsg-ai-q1',
+        commId: 'comm-ai-devs',
+        chanId: 'comm-ai-devs:ch:questions',
+        senderId: 'peer-rohan',
+        senderName: 'Rohan Mehta',
+        senderHandle: '@rohan_builds',
+        senderAvatar: 'blue-builder',
+        role: 'member',
+        content:
+          'Why does my validation loss spike after epoch 6 on a 1,200-image turbidity dataset even with dropout=0.3?',
+        codeLang: '',
+        mentions: [],
+        pinned: 0,
+        helpful: 0,
+        minsAgo: 60,
+      },
+      {
+        id: 'cmsg-ai-a1',
+        commId: 'comm-ai-devs',
+        chanId: 'comm-ai-devs:ch:questions',
+        senderId: 'peer-zara',
+        senderName: 'Zara Al-Mansoor',
+        senderHandle: '@zara_ml',
+        senderAvatar: 'amber-innovator',
+        role: 'owner',
+        parentId: 'cmsg-ai-q1',
+        replyTo: 'cmsg-ai-q1',
+        content:
+          'Check if frames from the same lake video clip were split across train & val! Group-split by recording session + lower lr to 3e-4 with cosine warmup.',
+        codeLang: '',
+        mentions: [],
+        pinned: 0,
+        helpful: 1,
+        minsAgo: 48,
+      },
+    ];
+
+    for (const m of starterMessages) {
+      insMsg.run(
+        m.id,
+        m.commId,
+        m.chanId,
+        m.senderId,
+        m.senderName,
+        m.senderHandle,
+        m.senderAvatar,
+        m.role,
+        m.parentId || null,
+        m.replyTo || null,
+        m.content,
+        m.codeLang,
+        JSON.stringify(m.mentions),
+        m.pinned,
+        m.helpful,
+        new Date(Date.now() - m.minsAgo * 60_000).toISOString()
+      );
+    }
+
+    db.prepare(
+      "INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji, created_at) VALUES ('cmsg-ai-3', 'peer-maya', '🔥', ?), ('cmsg-ai-3', 'peer-zara', '🚀', ?), ('cmsg-ai-a1', 'peer-rohan', '💡', ?)"
+    ).run(nowIso, nowIso, nowIso);
+  }
+
+  // 3. Seed Ledger-Backed Toins Wallet for Demo Student (`usr-demo-arav`)
+  const aravExists = db.prepare("SELECT id FROM users WHERE id = 'usr-demo-arav'").get();
+  const aravTxCount = db
+    .prepare("SELECT COUNT(*) as c FROM toins_transactions WHERE user_id = 'usr-demo-arav'")
+    .get().c;
+  if (aravExists && aravTxCount === 0) {
+    const seedLedger = [
+      {
+        id: 'tx-seed-arav-1',
+        cat: 'learning_reward',
+        amt: 20,
+        balAfter: 20,
+        event: 'Completed Course Lesson: Why Spatial Continuity Beats Fade Cuts',
+        ref: 'course-1:m1',
+        rule: 'COMPLETE_SKILL_LESSON',
+        idem: 'seed:arav:course-1:m1',
+        daysAgo: 12,
+      },
+      {
+        id: 'tx-seed-arav-2',
+        cat: 'learning_reward',
+        amt: 20,
+        balAfter: 40,
+        event: 'Completed Course Lesson: Spring Stiffness, Damping & Mass Intuition',
+        ref: 'course-1:m2',
+        rule: 'COMPLETE_SKILL_LESSON',
+        idem: 'seed:arav:course-1:m2',
+        daysAgo: 10,
+      },
+      {
+        id: 'tx-seed-arav-3',
+        cat: 'project_contribution',
+        amt: 25,
+        balAfter: 65,
+        event: 'Published Verified Project: Solaris Terrain Lab',
+        ref: 'proj-1',
+        rule: 'PUBLISH_PROJECT',
+        idem: 'seed:arav:proj-1',
+        daysAgo: 8,
+      },
+      {
+        id: 'tx-seed-arav-4',
+        cat: 'skill_challenge',
+        amt: 100,
+        balAfter: 165,
+        event: 'Completed Approved Hackathon: National Teen AI Buildathon 2026',
+        ref: 'hack-ai-2026',
+        rule: 'COMPLETE_HACKATHON',
+        idem: 'seed:arav:hack-ai-2026',
+        daysAgo: 5,
+      },
+      {
+        id: 'tx-seed-arav-5',
+        cat: 'promotional_reward',
+        amt: 350,
+        balAfter: 515,
+        event: 'Founding TeenStack Student Builder Season Grant',
+        ref: 'campaign-founders-2026',
+        rule: null,
+        idem: 'seed:arav:founders-grant',
+        daysAgo: 2,
+      },
+    ];
+
+    const insTx = db.prepare(`
+      INSERT INTO toins_transactions (
+        id, user_id, tx_type, category, amount, direction, balance_after,
+        source_event, source_ref, status, idempotency_key, audit_json, created_at
+      ) VALUES (?, 'usr-demo-arav', 'CREDIT', ?, ?, 1, ?, ?, ?, 'COMPLETED', ?, '{}', ?)
+    `);
+    const insClaim = db.prepare(`
+      INSERT OR IGNORE INTO reward_claims (id, user_id, rule_code, source_ref, transaction_id, amount_awarded, claimed_at)
+      VALUES (?, 'usr-demo-arav', ?, ?, ?, ?, ?)
+    `);
+
+    for (const row of seedLedger) {
+      const ts = new Date(Date.now() - row.daysAgo * 86_400_000).toISOString();
+      insTx.run(row.id, row.cat, row.amt, row.balAfter, row.event, row.ref, row.idem, ts);
+      if (row.rule) {
+        insClaim.run(`clm-${row.id}`, row.rule, row.ref, row.id, row.amt, ts);
+      }
+    }
+
+    db.prepare(`
+      INSERT INTO toins_wallets (
+        user_id, available_balance, lifetime_earned, lifetime_spent, pending_balance, wallet_status, streak_days, last_streak_date, updated_at
+      ) VALUES ('usr-demo-arav', 515, 515, 0, 0, 'ELIGIBLE', 4, ?, ?)
+      ON CONFLICT(user_id) DO NOTHING
+    `).run(nowIso.slice(0, 10), nowIso);
+  }
+
+  // 4. Seed Digital & Physical Shop Catalog (Development Only)
+  const prodCount = db.prepare('SELECT COUNT(*) as c FROM shop_products').get().c;
+  if (prodCount === 0) {
+    const insDigProd = db.prepare(`
+      INSERT INTO shop_products (
+        id, category_id, product_kind, slug, name, description, image_url,
+        toins_price, inr_price, brand, seller_name, compatibility_info, availability_status, featured, created_at, updated_at
+      ) VALUES (?, ?, 'DIGITAL', ?, ?, ?, ?, ?, NULL, 'TeenStack Studio', 'TeenStack Digital Vault', 'Equip on Profile & Communities', 'AVAILABLE', ?, ?, ?)
+    `);
+    const insDigAsset = db.prepare(`
+      INSERT INTO digital_product_assets (product_id, cosmetic_slot, preview_theme_json, rarity)
+      VALUES (?, ?, ?, ?)
+    `);
+
+    for (const dp of SEED_DIGITAL_PRODUCTS) {
+      insDigProd.run(
+        dp.id,
+        dp.categoryId,
+        dp.slug,
+        dp.name,
+        dp.description,
+        dp.imageUrl,
+        dp.toinsPrice,
+        dp.featured,
+        nowIso,
+        nowIso
+      );
+      insDigAsset.run(dp.id, dp.slot, JSON.stringify(dp.previewTheme), dp.rarity);
+    }
+
+    const insPhyProd = db.prepare(`
+      INSERT INTO shop_products (
+        id, category_id, product_kind, slug, name, description, image_url,
+        toins_price, inr_price, brand, seller_name, specs_json, compatibility_info,
+        delivery_estimate, return_policy, warranty_info, availability_status, featured, created_at, updated_at
+      ) VALUES (?, ?, 'PHYSICAL', ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'Guardian-Approved Checkout Required for Ages 13–17', ?, ?, ?, 'AVAILABLE', ?, ?, ?)
+    `);
+    const insPhyInv = db.prepare(`
+      INSERT INTO physical_inventory (product_id, stock_qty, reserved_qty, sku, updated_at)
+      VALUES (?, ?, 0, ?, ?)
+    `);
+
+    for (const pp of SEED_PHYSICAL_PRODUCTS) {
+      insPhyProd.run(
+        pp.id,
+        pp.categoryId,
+        pp.slug,
+        pp.name,
+        pp.description,
+        pp.imageUrl,
+        pp.inrPrice,
+        pp.brand,
+        pp.sellerName,
+        JSON.stringify(pp.specs),
+        pp.deliveryEstimate,
+        pp.returnPolicy,
+        pp.warrantyInfo,
+        pp.featured,
+        nowIso,
+        nowIso
+      );
+      insPhyInv.run(pp.id, pp.stockQty, pp.sku, nowIso);
     }
   }
 }

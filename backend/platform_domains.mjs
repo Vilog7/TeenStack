@@ -84,6 +84,15 @@ function formatRelativeLabel(iso) {
 }
 
 export function createPlatformDomainServices({ db, cryptoCtx, engine, services = null }) {
+  let ecosystem = {
+    toinsService: null,
+    shopService: null,
+    communitiesService: null,
+  };
+
+  function bindEcosystemServices(next) {
+    ecosystem = { ...ecosystem, ...(next || {}) };
+  }
   // ===========================================================================
   // 1. IN-APP NOTIFICATIONS ENGINE
   // ===========================================================================
@@ -288,7 +297,22 @@ export function createPlatformDomainServices({ db, cryptoCtx, engine, services =
     );
 
     syncUserProfileJsonFromTables(userId);
-    return db.prepare('SELECT * FROM student_projects WHERE id = ?').get(id);
+    const createdProj = db.prepare('SELECT * FROM student_projects WHERE id = ?').get(id);
+
+    let toinsReward = null;
+    if (ecosystem.toinsService) {
+      try {
+        toinsReward = ecosystem.toinsService.awardVerifiedReward({
+          userId,
+          ruleCode: 'PUBLISH_PROJECT',
+          sourceRef: id,
+          sourceEvent: `Published Project: ${cleanTitle.slice(0, 60)}`,
+        });
+      } catch {
+        // Ignore if daily cap reached
+      }
+    }
+    return { ...createdProj, toinsReward };
   }
 
   function deleteStudentProject({ userId, projectId }) {
@@ -377,6 +401,9 @@ export function createPlatformDomainServices({ db, cryptoCtx, engine, services =
       achievements: achs.length > 0 ? achs.map((a) => a.title) : prof.achievements || [],
       online: isOnline,
       connected: viewerId ? viewerFriendsSet.has(uRow.id) : false,
+      equippedCosmetics: ecosystem.shopService
+        ? ecosystem.shopService.getUserEquippedCosmetics(uRow.id)
+        : {},
     };
   }
 
@@ -1535,9 +1562,26 @@ export function createPlatformDomainServices({ db, cryptoCtx, engine, services =
       }
     }
 
+    let toinsReward = null;
+    if (completed && ecosystem.toinsService) {
+      try {
+        toinsReward = ecosystem.toinsService.awardVerifiedReward({
+          userId: user.id,
+          ruleCode: 'COMPLETE_SKILL_LESSON',
+          sourceRef: key,
+          sourceEvent: `Completed Skill Lesson: ${mod.title}`,
+          skipCooldown: true,
+        });
+      } catch {
+        // Duplicate completion after untoggle/retoggle is intentionally not rewarded twice
+      }
+    }
+
     return {
       completed,
       certificateAwarded,
+      toinsReward,
+      toinsAwarded: toinsReward && !toinsReward.alreadyRewarded ? toinsReward.amountAwarded : 0,
       ...listCoursesWithProgress(user.id),
     };
   }
@@ -1620,6 +1664,16 @@ export function createPlatformDomainServices({ db, cryptoCtx, engine, services =
       .prepare('SELECT target_type, target_id, meta_json FROM user_interactions WHERE user_id = ?')
       .all(user.id);
 
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    const toinsDashboard =
+      ecosystem.toinsService && userRow ? ecosystem.toinsService.getWalletDashboard(userRow) : null;
+    const communitiesOverview = ecosystem.communitiesService
+      ? ecosystem.communitiesService.listDashboard(user.id)
+      : null;
+    const equippedCosmetics = ecosystem.shopService
+      ? ecosystem.shopService.getUserEquippedCosmetics(user.id)
+      : {};
+
     return {
       posts,
       threads,
@@ -1633,10 +1687,14 @@ export function createPlatformDomainServices({ db, cryptoCtx, engine, services =
       completedModuleKeys,
       notifications,
       interactions,
+      toinsDashboard,
+      communitiesOverview,
+      equippedCosmetics,
     };
   }
 
   return {
+    bindEcosystemServices,
     createNotification,
     listNotifications,
     markNotificationsRead,

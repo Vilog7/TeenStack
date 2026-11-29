@@ -8,6 +8,10 @@ interface StudentAvatarProps {
   online?: boolean;
   layoutId?: string;
   className?: string;
+  equippedFrame?: {
+    ringGradient?: string;
+    glowShadow?: string;
+  } | null;
 }
 
 const SIZE_CLASSES = {
@@ -25,6 +29,7 @@ export function StudentAvatar({
   online,
   layoutId,
   className = '',
+  equippedFrame,
 }: StudentAvatarProps) {
   const preset = AVATAR_PRESETS[presetOrUrl];
   const resolvedSrc = preset
@@ -33,18 +38,27 @@ export function StudentAvatar({
     ? assetUrl(presetOrUrl)
     : assetUrl(AVATAR_PRESETS['violet-coder'].image);
 
+  const frameStyle = equippedFrame?.ringGradient
+    ? {
+        background: equippedFrame.ringGradient,
+        boxShadow: equippedFrame.glowShadow || undefined,
+        padding: size === 'xs' ? '1.5px' : '2.5px',
+      }
+    : undefined;
+
   return (
     <motion.div
       layoutId={layoutId}
       transition={SPRINGS.morph}
-      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#111426] select-none ${SIZE_CLASSES[size]} ${className}`}
+      style={frameStyle}
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-full bg-[#111426] select-none ${SIZE_CLASSES[size]} ${className}`}
     >
       <img
         src={resolvedSrc}
         alt={name}
         loading="lazy"
         decoding="async"
-        className="h-full w-full rounded-[inherit] object-cover object-center"
+        className="h-full w-full rounded-full object-cover object-center"
       />
 
       {online !== undefined && (

@@ -471,9 +471,26 @@ export function ProfileView({
       {/* =======================================================================
           1. PROFILE HERO CARD (Avatar, Posts/Projects/Friends/Mutuals Stats, Bio)
          ======================================================================= */}
-      <section className="ts-surface-elevated relative overflow-hidden rounded-2xl p-4 sm:rounded-3xl sm:p-7">
+      <section
+        className="ts-surface-elevated relative overflow-hidden rounded-2xl p-4 sm:rounded-3xl sm:p-7"
+        style={
+          (isPeer
+            ? inspectingPeer?.equippedCosmetics?.profile_skin?.previewTheme?.cardGradient ||
+              inspectingPeer?.equippedCosmetics?.profile_skin?.previewTheme?.bannerGradient
+            : user.equippedCosmetics?.profile_skin?.previewTheme?.cardGradient ||
+              user.equippedCosmetics?.profile_skin?.previewTheme?.bannerGradient)
+            ? {
+                background: isPeer
+                  ? inspectingPeer?.equippedCosmetics?.profile_skin?.previewTheme?.cardGradient ||
+                    inspectingPeer?.equippedCosmetics?.profile_skin?.previewTheme?.bannerGradient
+                  : user.equippedCosmetics?.profile_skin?.previewTheme?.cardGradient ||
+                    user.equippedCosmetics?.profile_skin?.previewTheme?.bannerGradient,
+              }
+            : undefined
+        }
+      >
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-8">
-          {/* Avatar with Interactive Story Ring */}
+          {/* Avatar with Interactive Story / Equipped Cosmetic Ring */}
           <div className="flex items-center gap-4 sm:block">
             <button
               type="button"
@@ -486,6 +503,20 @@ export function ProfileView({
               }}
               aria-label="Open profile story highlight"
               className="group relative shrink-0 rounded-full bg-gradient-to-tr from-[#743BFF] via-[#258BFF] to-[#27D9D0] p-[2.5px]"
+              style={
+                (isPeer
+                  ? inspectingPeer?.equippedCosmetics?.profile_frame?.previewTheme?.ringGradient
+                  : user.equippedCosmetics?.profile_frame?.previewTheme?.ringGradient)
+                  ? {
+                      background: isPeer
+                        ? inspectingPeer?.equippedCosmetics?.profile_frame?.previewTheme?.ringGradient
+                        : user.equippedCosmetics?.profile_frame?.previewTheme?.ringGradient,
+                      boxShadow: isPeer
+                        ? inspectingPeer?.equippedCosmetics?.profile_frame?.previewTheme?.glowShadow
+                        : user.equippedCosmetics?.profile_frame?.previewTheme?.glowShadow,
+                    }
+                  : undefined
+              }
             >
               <div className="rounded-full bg-[#080910] p-[2.5px]">
                 <StudentAvatar
@@ -572,9 +603,50 @@ export function ProfileView({
               <ShieldCheck className="h-3.5 w-3.5" />
               {displayHandle}
             </span>
+            {(isPeer
+              ? inspectingPeer?.equippedCosmetics?.nameplate
+              : user.equippedCosmetics?.nameplate) && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#27D9D0]/50 bg-gradient-to-r from-[#258BFF]/25 to-[#743BFF]/30 px-2.5 py-0.5 text-[11px] font-bold text-[#27D9D0]">
+                <Sparkles className="h-3 w-3" />
+                <span>
+                  {(isPeer
+                    ? inspectingPeer?.equippedCosmetics?.nameplate
+                    : user.equippedCosmetics?.nameplate
+                  )?.name}
+                </span>
+              </span>
+            )}
+            {(isPeer
+              ? inspectingPeer?.equippedCosmetics?.community_badge
+              : user.equippedCosmetics?.community_badge) && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#743BFF]/45 bg-[#743BFF]/18 px-2.5 py-0.5 text-[11px] font-bold text-[#C4B5FD]">
+                <span>
+                  {(isPeer
+                    ? inspectingPeer?.equippedCosmetics?.community_badge
+                    : user.equippedCosmetics?.community_badge
+                  )?.previewTheme?.icon || '⚡'}
+                </span>
+                <span>
+                  {(isPeer
+                    ? inspectingPeer?.equippedCosmetics?.community_badge
+                    : user.equippedCosmetics?.community_badge
+                  )?.previewTheme?.label || 'Guild Crest'}
+                </span>
+              </span>
+            )}
             <span className="text-xs text-[#A5A9BC]">
               · {displaySchool} · Age {displayAge}
             </span>
+            {!isPeer && (
+              <button
+                type="button"
+                onClick={() => onNavigate('shop')}
+                className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-[#27D9D0]/35 bg-[#080910]/80 px-3 py-0.5 text-[11px] font-bold text-[#27D9D0] hover:border-[#27D9D0]"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>{(user.toinsBalance ?? 0).toLocaleString('en-IN')} Ƭ · Customize</span>
+              </button>
+            )}
           </div>
 
           {inspectingPeer?.headline && (

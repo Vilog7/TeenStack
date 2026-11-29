@@ -9,6 +9,19 @@ import type {
   CourseItem,
   StudentVerificationOverview,
   ParentPortalState,
+  CommunitiesDashboardResponse,
+  CommunityDetailResponse,
+  CommunityMessage,
+  CommunityReportItem,
+  ToinsWalletDashboard,
+  ToinsTransaction,
+  ShopProduct,
+  ShopCategory,
+  DigitalInventoryItem,
+  EquippedCosmeticInfo,
+  ShopOrder,
+  AdminOverviewData,
+  AdminUserRow,
 } from '../types';
 import {
   PEER_STUDENTS,
@@ -17,6 +30,7 @@ import {
   CHAT_THREADS,
   INITIAL_NOTIFICATIONS,
 } from '../data/catalog';
+import { ecosystemFallback } from './ecosystemFallback';
 
 const TOKEN_KEY = 'teenstack_auth_token';
 const PARENT_SESSION_KEY = 'teenstack_parent_portal_token';
@@ -38,6 +52,9 @@ const DEFAULT_DEMO_USER: UserAccount & { passwordPlain?: string } = {
   declaredDob: '2009-05-14',
   verifiedAgeBand: 'VERIFIED_13_17',
   accountStatus: 'ACTIVE',
+  role: 'student',
+  toinsBalance: 515,
+  equippedCosmetics: {},
   age: 17,
   marketingOptIn: false,
   onboardingStep: 5,
@@ -1283,6 +1300,9 @@ export const api = {
     completedModuleKeys: string[];
     notifications: any[];
     interactions: UserInteraction[];
+    toinsDashboard?: ToinsWalletDashboard | null;
+    communitiesOverview?: CommunitiesDashboardResponse | null;
+    equippedCosmetics?: Record<string, EquippedCosmeticInfo>;
   }> {
     try {
       return await request('/api/bootstrap');
@@ -1674,5 +1694,650 @@ export const api = {
         posts: getStaticPosts().filter((p) => p.authorId === (me.user?.id || DEFAULT_DEMO_USER.id)),
       };
     }
+  },
+
+  // ===========================================================================
+  // MODULE A: TEENSTACK COMMUNITIES (/api/v1/communities & /api/v1/channels)
+  // ===========================================================================
+  openCommunitiesEventSource(): EventSource | null {
+    if (isGitHubPages || typeof EventSource === 'undefined') return null;
+    try {
+      const tok = getStoredToken();
+      const qs = tok ? `?token=${encodeURIComponent(tok)}` : '';
+      return new EventSource(`/api/v1/communities/stream${qs}`, { withCredentials: true });
+    } catch {
+      return null;
+    }
+  },
+
+  async getCommunitiesDashboard(filters?: {
+    category?: string;
+    q?: string;
+  }): Promise<CommunitiesDashboardResponse> {
+    try {
+      const params = new URLSearchParams();
+      if (filters?.category) params.set('category', filters.category);
+      if (filters?.q) params.set('q', filters.q);
+      const qs = params.toString();
+      return await request(`/api/v1/communities${qs ? `?${qs}` : ''}`);
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
+      return ecosystemFallback.getCommunities(uid);
+    }
+  },
+
+  async createCommunity(payload: {
+    name: string;
+    slug?: string;
+    description: string;
+    category: string;
+    iconUrl?: string;
+    bannerUrl?: string;
+    visibility: 'public' | 'private' | 'verified_teens';
+    rulesText?: string;
+    approvalRequired?: boolean;
+  }): Promise<CommunityDetailResponse> {
+    return request('/api/v1/communities', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getCommunityDetail(communityIdOrSlug: string): Promise<CommunityDetailResponse> {
+    try {
+      return await request(`/api/v1/communities/${encodeURIComponent(communityIdOrSlug)}`);
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const me = await this.me();
+      return ecosystemFallback.getCommunityDetail(
+        communityIdOrSlug,
+        me.user || DEFAULT_DEMO_USER
+      );
+    }
+  },
+
+  async joinCommunity(communityIdOrSlug: string): Promise<CommunityDetailResponse> {
+    return request(`/api/v1/communities/${encodeURIComponent(communityIdOrSlug)}/join`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
+  async leaveCommunity(communityIdOrSlug: string): Promise<{ left: boolean }> {
+    return request(`/api/v1/communities/${encodeURIComponent(communityIdOrSlug)}/leave`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
+  async manageCommunityMember(
+    communityId: string,
+    payload: {
+      targetUserId: string;
+      action: 'approve' | 'set_role' | 'ban';
+      role?: 'admin' | 'moderator' | 'member';
+    }
+  ): Promise<CommunityDetailResponse> {
+    return request(`/api/v1/communities/${encodeURIComponent(communityId)}/members`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async createCommunityChannel(
+    communityId: string,
+    payload: {
+      name: string;
+      channelType: 'text' | 'announcement' | 'forum' | 'qa' | 'voice';
+      topic?: string;
+    }
+  ): Promise<CommunityDetailResponse> {
+    return request(`/api/v1/communities/${encodeURIComponent(communityId)}/channels`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateCommunityChannel(
+    channelId: string,
+    payload: { name?: string; topic?: string; sortOrder?: number; isArchived?: boolean }
+  ): Promise<CommunityDetailResponse> {
+    return request(`/api/v1/channels/${encodeURIComponent(channelId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getChannelMessages(
+    channelId: string,
+    opts?: {
+      limit?: number;
+      before?: string;
+      q?: string;
+      parentMessageId?: string;
+      pinnedOnly?: boolean;
+    }
+  ): Promise<{ messages: CommunityMessage[]; hasMore?: boolean }> {
+    try {
+      const params = new URLSearchParams();
+      if (opts?.limit) params.set('limit', String(opts.limit));
+      if (opts?.before) params.set('before', opts.before);
+      if (opts?.q) params.set('q', opts.q);
+      if (opts?.parentMessageId) params.set('parentMessageId', opts.parentMessageId);
+      if (opts?.pinnedOnly) params.set('pinnedOnly', 'true');
+      const qs = params.toString();
+      return await request(
+        `/api/v1/channels/${encodeURIComponent(channelId)}/messages${qs ? `?${qs}` : ''}`
+      );
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      return ecosystemFallback.getChannelMessages(channelId);
+    }
+  },
+
+  async sendChannelMessage(
+    channelId: string,
+    payload: {
+      content: string;
+      codeLanguage?: string;
+      parentMessageId?: string;
+      replyToId?: string;
+      attachmentDataUrl?: string;
+      attachmentName?: string;
+    }
+  ): Promise<{ message: CommunityMessage }> {
+    try {
+      return await request(`/api/v1/channels/${encodeURIComponent(channelId)}/messages`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const me = await this.me();
+      return ecosystemFallback.postChannelMessage(
+        channelId,
+        me.user || DEFAULT_DEMO_USER,
+        payload
+      );
+    }
+  },
+
+  async editChannelMessage(
+    messageId: string,
+    content: string
+  ): Promise<{ message: CommunityMessage }> {
+    return request(`/api/v1/community-messages/${encodeURIComponent(messageId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ content }),
+    });
+  },
+
+  async deleteCommunityMessage(messageId: string): Promise<{ deleted: boolean }> {
+    return request(`/api/v1/community-messages/${encodeURIComponent(messageId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async toggleCommunityReaction(
+    messageId: string,
+    emoji: string
+  ): Promise<{ message: CommunityMessage }> {
+    return request(`/api/v1/community-messages/${encodeURIComponent(messageId)}/reactions`, {
+      method: 'POST',
+      body: JSON.stringify({ emoji }),
+    });
+  },
+
+  async togglePinCommunityMessage(messageId: string): Promise<{ message: CommunityMessage }> {
+    return request(`/api/v1/community-messages/${encodeURIComponent(messageId)}/pin`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
+  async markHelpfulCommunityAnswer(
+    messageId: string
+  ): Promise<{ message: CommunityMessage; rewardAwarded: { awardedToins?: number } | null }> {
+    return request(`/api/v1/community-messages/${encodeURIComponent(messageId)}/helpful`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
+  async sendChannelTyping(channelId: string): Promise<{ ok: boolean }> {
+    try {
+      return await request(`/api/v1/channels/${encodeURIComponent(channelId)}/typing`, {
+        method: 'POST',
+        body: '{}',
+      });
+    } catch {
+      return { ok: true };
+    }
+  },
+
+  async reportCommunityContent(
+    communityId: string,
+    payload: {
+      messageId?: string;
+      targetUserId?: string;
+      reasonCategory: string;
+      details?: string;
+    }
+  ): Promise<{ reportId: string; status: string }> {
+    return request(`/api/v1/communities/${encodeURIComponent(communityId)}/report`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getCommunityReports(communityId: string): Promise<{ reports: CommunityReportItem[] }> {
+    return request(`/api/v1/communities/${encodeURIComponent(communityId)}/reports`);
+  },
+
+  async resolveCommunityReport(
+    reportId: string,
+    payload: {
+      status: 'ACTIONED' | 'DISMISSED';
+      resolutionNote?: string;
+      deleteMessage?: boolean;
+      banAuthor?: boolean;
+    }
+  ): Promise<{ report: CommunityReportItem }> {
+    return request(`/api/v1/community-reports/${encodeURIComponent(reportId)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ===========================================================================
+  // MODULE B: TOINS VIRTUAL ECONOMY (/api/v1/toins/*)
+  // ===========================================================================
+  async getToinsWallet(): Promise<ToinsWalletDashboard> {
+    try {
+      return await request('/api/v1/toins/wallet');
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const me = await this.me();
+      return ecosystemFallback.getToinsDashboard(me.user || DEFAULT_DEMO_USER);
+    }
+  },
+
+  async getToinsTransactions(opts?: {
+    limit?: number;
+    offset?: number;
+    category?: string;
+  }): Promise<{ transactions: ToinsTransaction[] }> {
+    try {
+      const params = new URLSearchParams();
+      if (opts?.limit) params.set('limit', String(opts.limit));
+      if (opts?.offset) params.set('offset', String(opts.offset));
+      if (opts?.category) params.set('category', opts.category);
+      const qs = params.toString();
+      return await request(`/api/v1/toins/transactions${qs ? `?${qs}` : ''}`);
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
+      return { transactions: ecosystemFallback.getToinsTransactions(uid) };
+    }
+  },
+
+  async claimToinsReward(payload: {
+    ruleCode: string;
+    sourceRef?: string;
+    quizAnswers?: number[];
+    challengeSubmission?: string;
+    idempotencyKey?: string;
+  }): Promise<{
+    awardedToins: number;
+    dashboard: ToinsWalletDashboard;
+    user: UserAccount;
+  }> {
+    try {
+      return await request('/api/v1/toins/rewards/claim', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const me = await this.me();
+      const usr = me.user || DEFAULT_DEMO_USER;
+      if (payload.ruleCode === 'COMPLETE_SKILL_QUIZ') {
+        const expected = [1, 2, 0];
+        const sub = payload.quizAnswers || [];
+        if (expected.some((a, i) => sub[i] !== a)) {
+          throw new Error('Quiz mastery requires 3/3 correct answers. Review the prompt and retry!');
+        }
+      }
+      const amt =
+        payload.ruleCode === 'WEEKLY_CHALLENGE'
+          ? 30
+          : payload.ruleCode === 'COMPLETE_SKILL_QUIZ'
+          ? 15
+          : payload.ruleCode === 'COMMUNITY_EVENT'
+          ? 15
+          : 5;
+      const txRes = ecosystemFallback.recordStaticTransaction(usr.id, {
+        txType: 'CREDIT',
+        category: 'learning_reward',
+        amount: amt,
+        direction: 1,
+        signedAmount: amt,
+        sourceEvent: `Completed ${payload.ruleCode}`,
+        sourceRef: payload.sourceRef || payload.ruleCode,
+        status: 'COMPLETED',
+        idempotencyKey: payload.idempotencyKey || `claim-${Date.now()}`,
+      });
+      const updatedUser = { ...usr, toinsBalance: txRes.balanceAfter };
+      return {
+        awardedToins: amt,
+        dashboard: ecosystemFallback.getToinsDashboard(updatedUser),
+        user: updatedUser,
+      };
+    }
+  },
+
+  // ===========================================================================
+  // MODULE C: TEENSTACK SHOP (/api/v1/shop/*)
+  // ===========================================================================
+  async getShopCatalog(opts?: {
+    kind?: '' | 'DIGITAL' | 'PHYSICAL';
+    categoryId?: string;
+    q?: string;
+  }): Promise<{
+    categories: ShopCategory[];
+    digitalProducts: ShopProduct[];
+    physicalProducts: ShopProduct[];
+    products: ShopProduct[];
+  }> {
+    try {
+      const params = new URLSearchParams();
+      if (opts?.kind) params.set('kind', opts.kind);
+      if (opts?.categoryId) params.set('categoryId', opts.categoryId);
+      if (opts?.q) params.set('q', opts.q);
+      const qs = params.toString();
+      return await request(`/api/v1/shop/products${qs ? `?${qs}` : ''}`);
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
+      return ecosystemFallback.getShopCatalog(uid, opts?.kind || '');
+    }
+  },
+
+  async purchaseDigitalProduct(
+    productId: string,
+    idempotencyKey?: string
+  ): Promise<{
+    purchased: boolean;
+    newBalance: number;
+    inventory: {
+      items: DigitalInventoryItem[];
+      equippedBySlot: Record<string, EquippedCosmeticInfo>;
+    };
+    user: UserAccount;
+  }> {
+    try {
+      return await request('/api/v1/shop/digital/purchase', {
+        method: 'POST',
+        body: JSON.stringify({
+          productId,
+          idempotencyKey: idempotencyKey || `dig:${productId}:${Date.now()}`,
+        }),
+      });
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const me = await this.me();
+      const usr = me.user || DEFAULT_DEMO_USER;
+      const res = ecosystemFallback.purchaseDigitalStatic(usr, productId);
+      return { ...res, user: { ...usr, toinsBalance: res.newBalance } };
+    }
+  },
+
+  async getDigitalInventory(): Promise<{
+    items: DigitalInventoryItem[];
+    equippedBySlot: Record<string, EquippedCosmeticInfo>;
+  }> {
+    try {
+      return await request('/api/v1/shop/inventory');
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
+      return ecosystemFallback.getDigitalInventoryStatic(uid);
+    }
+  },
+
+  async equipCosmetic(payload: {
+    productId: string;
+    slot?: string;
+    equip: boolean;
+  }): Promise<{
+    items: DigitalInventoryItem[];
+    equippedBySlot: Record<string, EquippedCosmeticInfo>;
+    user: UserAccount;
+  }> {
+    try {
+      return await request('/api/v1/shop/cosmetics/equip', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const me = await this.me();
+      const usr = me.user || DEFAULT_DEMO_USER;
+      const inv = ecosystemFallback.equipCosmeticStatic(
+        usr.id,
+        payload.productId,
+        payload.slot,
+        payload.equip
+      );
+      return {
+        ...inv,
+        user: { ...usr, equippedCosmetics: inv.equippedBySlot },
+      };
+    }
+  },
+
+  async createPhysicalOrder(payload: {
+    items: { productId: string; quantity: number }[];
+    shippingAddress: string;
+    guardianEmail?: string;
+    idempotencyKey?: string;
+  }): Promise<{ order: ShopOrder }> {
+    try {
+      return await request('/api/v1/shop/orders', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const me = await this.me();
+      const usr = me.user || DEFAULT_DEMO_USER;
+      return {
+        order: ecosystemFallback.createOrderStatic(
+          usr,
+          payload.items,
+          payload.shippingAddress,
+          payload.guardianEmail || ''
+        ),
+      };
+    }
+  },
+
+  async getPhysicalOrders(): Promise<{ orders: ShopOrder[] }> {
+    try {
+      return await request('/api/v1/shop/orders');
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
+      return { orders: ecosystemFallback.getOrdersStatic(uid) };
+    }
+  },
+
+  async submitGuardianOrderDecision(payload: {
+    guardianToken: string;
+    decision: 'APPROVE' | 'REJECT';
+  }): Promise<{ order: ShopOrder }> {
+    try {
+      return await request('/api/v1/shop/orders/guardian-decision', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
+      const orders = ecosystemFallback.getOrdersStatic(uid);
+      const matched = orders.find((o) => o.devGuardianApprovalToken === payload.guardianToken) || orders[0];
+      const updated = ecosystemFallback.updateOrderStatic(uid, matched.id, {
+        orderStatus: payload.decision === 'APPROVE' ? 'APPROVED_AWAITING_PAYMENT' : 'CANCELLED',
+        guardianApprovedAt: payload.decision === 'APPROVE' ? new Date().toISOString() : null,
+      });
+      return { order: updated };
+    }
+  },
+
+  async cancelPhysicalOrder(orderId: string): Promise<{ order: ShopOrder }> {
+    try {
+      return await request(`/api/v1/shop/orders/${encodeURIComponent(orderId)}/cancel`, {
+        method: 'POST',
+        body: '{}',
+      });
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
+      return {
+        order: ecosystemFallback.updateOrderStatic(uid, orderId, { orderStatus: 'CANCELLED' }),
+      };
+    }
+  },
+
+  async simulateSandboxOrderPayment(
+    orderId: string,
+    outcome: 'payment.captured' | 'payment.failed' = 'payment.captured'
+  ): Promise<{ order: ShopOrder }> {
+    try {
+      return await request(`/api/v1/shop/orders/${encodeURIComponent(orderId)}/sandbox-pay`, {
+        method: 'POST',
+        body: JSON.stringify({ outcome }),
+      });
+    } catch (err: any) {
+      if (err?.isApiError) throw err;
+      const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
+      return {
+        order: ecosystemFallback.updateOrderStatic(uid, orderId, {
+          orderStatus: outcome === 'payment.captured' ? 'PAID_CONFIRMED' : 'PAYMENT_FAILED',
+          payment: {
+            status: outcome === 'payment.captured' ? 'CAPTURED' : 'FAILED',
+            providerRef: `pay-static-${Date.now()}`,
+            webhookVerified: true,
+            verifiedAt: new Date().toISOString(),
+          },
+          shipment:
+            outcome === 'payment.captured'
+              ? {
+                  carrierName: 'BlueDart Student Express',
+                  trackingNumber: `BDTS${Date.now().toString().slice(-8)}`,
+                  status: 'LABEL_CREATED',
+                  estimatedDelivery: '3–5 business days',
+                  timeline: [
+                    {
+                      status: 'LABEL_CREATED',
+                      note: 'Verified payment webhook received & campus dispatch label generated.',
+                      at: new Date().toISOString(),
+                    },
+                  ],
+                }
+              : null,
+        }),
+      };
+    }
+  },
+
+  // ===========================================================================
+  // MODULE D: RBAC ADMIN DASHBOARD (/api/v1/admin/*)
+  // ===========================================================================
+  async getAdminOverview(): Promise<AdminOverviewData> {
+    return request('/api/v1/admin/overview');
+  },
+
+  async getAdminUsers(q = ''): Promise<{ users: AdminUserRow[] }> {
+    const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+    return request(`/api/v1/admin/users${qs}`);
+  },
+
+  async updateAdminUserStatus(
+    userId: string,
+    payload: { accountStatus?: string; walletStatus?: string; reason?: string }
+  ): Promise<{ user: AdminUserRow }> {
+    return request(`/api/v1/admin/users/${encodeURIComponent(userId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAdminCommunityReports(): Promise<{ reports: CommunityReportItem[] }> {
+    return request('/api/v1/admin/communities/reports');
+  },
+
+  async updateAdminRewardRule(
+    ruleCode: string,
+    payload: {
+      toinsAmount?: number;
+      dailyLimitCount?: number;
+      weeklyLimitCount?: number;
+      cooldownSeconds?: number;
+      isActive?: boolean;
+    }
+  ): Promise<{ rule: any }> {
+    return request(`/api/v1/admin/toins/rules/${encodeURIComponent(ruleCode)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateAdminEconomyConfig(payload: {
+    dailyEarnCap?: number;
+    weeklyEarnCap?: number;
+    maxWalletBalance?: number;
+    promoMultiplier?: number;
+    promoCampaignName?: string;
+  }): Promise<{ config: any }> {
+    return request('/api/v1/admin/toins/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adjustAdminToins(payload: {
+    targetUserId: string;
+    amount: number;
+    direction: 1 | -1;
+    reason: string;
+    reverseTxId?: string;
+  }): Promise<{ wallet: any }> {
+    return request('/api/v1/admin/toins/adjust', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async upsertAdminProduct(payload: Record<string, any>): Promise<{ product: ShopProduct }> {
+    return request('/api/v1/admin/shop/products', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAdminOrders(): Promise<{ orders: ShopOrder[] }> {
+    return request('/api/v1/admin/shop/orders');
+  },
+
+  async fulfillAdminOrder(
+    orderId: string,
+    payload: { action: 'SHIP' | 'DELIVER' | 'REFUND'; reason?: string }
+  ): Promise<{ order: ShopOrder }> {
+    return request(`/api/v1/admin/shop/orders/${encodeURIComponent(orderId)}/fulfill`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };

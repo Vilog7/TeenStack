@@ -20,6 +20,10 @@ import {
 } from './verification_engine.mjs';
 import { createBackendCompletionServices } from './backend_services.mjs';
 import { createPlatformDomainServices } from './platform_domains.mjs';
+import { createToinsEconomyService } from './toins_service.mjs';
+import { createCommunitiesService } from './communities_service.mjs';
+import { createShopService } from './shop_service.mjs';
+import { createAdminDashboardService } from './admin_service.mjs';
 import { createPostgresDatabase } from '../database/postgres_db.mjs';
 import { DEFAULT_UPLOADS_DIR } from '../storage/media_storage.mjs';
 
@@ -106,6 +110,36 @@ export function createTeenStackServer({
   const engine = createVerificationEngine({ db, cryptoCtx, signzyService });
   const services = createBackendCompletionServices({ db, cryptoCtx, engine, uploadsDir });
   const domains = createPlatformDomainServices({ db, cryptoCtx, engine, services });
+  const toinsService = createToinsEconomyService({
+    db,
+    env,
+    engine,
+    createNotification: domains.createNotification,
+  });
+  const shopService = createShopService({
+    db,
+    env,
+    cryptoCtx,
+    services,
+    toinsService,
+    engine,
+    createNotification: domains.createNotification,
+  });
+  const communitiesService = createCommunitiesService({
+    db,
+    services,
+    toinsService,
+    engine,
+    createNotification: domains.createNotification,
+  });
+  const adminService = createAdminDashboardService({
+    db,
+    services,
+    toinsService,
+    shopService,
+    engine,
+  });
+  domains.bindEcosystemServices({ toinsService, shopService, communitiesService });
   const limiter = new RateLimiter();
   const isTestEnv = env.NODE_ENV === 'test';
 
@@ -215,6 +249,8 @@ export function createTeenStackServer({
       marketingOptIn: Boolean(row.marketing_opt_in),
       onboardingStep: row.onboarding_step,
       onboardingCompleted: Boolean(row.onboarding_completed),
+      toinsBalance: toinsService.computeLedgerBalance(row.id).availableBalance,
+      equippedCosmetics: shopService.getUserEquippedCosmetics(row.id),
       verificationOverview: engine.getPublicStudentVerificationOverview(row),
       profile: {
         subjects: profile.subjects || [],
@@ -243,11 +279,11 @@ export function createTeenStackServer({
     };
   }
 
-  function getAuthUser(req) {
+  function getAuthUser(req, queryTokenFallback = '') {
     const cookies = parseCookies(req.headers.cookie || '');
     const authHeader = req.headers.authorization || '';
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const token = bearer || cookies.teenstack_session;
+    const token = bearer || cookies.teenstack_session || queryTokenFallback;
     if (!token) return null;
 
     const session = db.prepare('SELECT * FROM sessions WHERE token = ?').get(token);
@@ -260,6 +296,26 @@ export function createTeenStackServer({
     const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id);
     if (!userRow) return null;
     return { user: sanitizeUser(userRow), token, row: userRow, sessionRole: session.role || userRow.role };
+  }
+
+  function requireComplianceAdmin(req, res) {
+    const auth = getAuthUser(req);
+    const adminKeyHeader = req.headers['x-compliance-admin-key'] || '';
+    const expectedAdminKey = env.COMPLIANCE_ADMIN_KEY || '';
+    const isAdminRole = auth && auth.sessionRole === 'compliance_admin';
+    const isKeyAuthed = Boolean(expectedAdminKey && adminKeyHeader === expectedAdminKey);
+
+    if (!isAdminRole && !isKeyAuthed) {
+      sendJson(res, 403, {
+        error: 'Forbidden: compliance_admin role is strictly required.',
+        code: 'ADMIN_ROLE_REQUIRED',
+      });
+      return null;
+    }
+    return auth || {
+      user: { id: 'system_compliance_admin', username: 'compliance_admin', role: 'compliance_admin' },
+      sessionRole: 'compliance_admin',
+    };
   }
 
   /**
@@ -341,12 +397,12 @@ export function createTeenStackServer({
                 active: true,
                 mode: pgInst.mode,
                 version: pgInst.version.split(' on ')[0],
-                totalTables: 38,
+                totalTables: 66,
               }
             : {
                 active: false,
                 lazyReady: true,
-                schemaTables: 38,
+                schemaTables: 66,
               },
           verificationProvider: {
             mode: signzyService.mode,
@@ -1676,6 +1732,679 @@ export function createTeenStackServer({
         return sendJson(res, 200, results);
       }
 
+      // =========================================================================
+      // 6. MODULE A: TEENSTACK COMMUNITIES (/api/v1/communities & /api/v1/channels)
+      // =========================================================================
+      if (pathname === '/api/v1/communities/stream' && method === 'GET') {
+        const qTok = urlObj.searchParams.get('token') || '';
+        const auth = getAuthUser(req, qTok);
+        if (!auth || auth.row.account_status !== 'ACTIVE') {
+          return sendJson(res, 401, { error: 'Active student authentication required for SSE stream.' });
+        }
+        communitiesService.subscribeStream(auth.user.id, res);
+        return;
+      }
+
+      if (pathname === '/api/v1/communities' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const dash = communitiesService.listDashboard(auth.user.id, {
+          category: urlObj.searchParams.get('category') || '',
+          q: urlObj.searchParams.get('q') || '',
+        });
+        return sendJson(res, 200, dash);
+      }
+
+      if (pathname === '/api/v1/communities' && method === 'POST') {
+        if (!checkRateLimit(req, res, 'create_community', 6, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req, 12_000_000);
+        const created = communitiesService.createCommunity({
+          creatorUser: auth.user,
+          name: body.name,
+          slug: body.slug,
+          description: body.description,
+          category: body.category,
+          iconUrl: body.iconUrl,
+          bannerUrl: body.bannerUrl,
+          visibility: body.visibility,
+          rulesText: body.rulesText,
+          approvalRequired: Boolean(body.approvalRequired),
+        });
+        return sendJson(res, 201, created);
+      }
+
+      const commDetailMatch = pathname.match(/^\/api\/v1\/communities\/([^/]+)$/);
+      if (commDetailMatch && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const detail = communitiesService.getCommunityDetail({
+          communityIdOrSlug: decodeURIComponent(commDetailMatch[1]),
+          viewerUser: auth.user,
+        });
+        return sendJson(res, 200, detail);
+      }
+
+      const commJoinMatch = pathname.match(/^\/api\/v1\/communities\/([^/]+)\/join$/);
+      if (commJoinMatch && method === 'POST') {
+        if (!checkRateLimit(req, res, 'join_community', 20, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const joined = communitiesService.joinCommunity({
+          communityIdOrSlug: decodeURIComponent(commJoinMatch[1]),
+          user: auth.user,
+        });
+        return sendJson(res, 200, joined);
+      }
+
+      const commLeaveMatch = pathname.match(/^\/api\/v1\/communities\/([^/]+)\/leave$/);
+      if (commLeaveMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const left = communitiesService.leaveCommunity({
+          communityIdOrSlug: decodeURIComponent(commLeaveMatch[1]),
+          user: auth.user,
+        });
+        return sendJson(res, 200, left);
+      }
+
+      const commMemManageMatch = pathname.match(/^\/api\/v1\/communities\/([^/]+)\/members$/);
+      if (commMemManageMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const updated = communitiesService.manageMemberRoleOrApproval({
+          communityId: decodeURIComponent(commMemManageMatch[1]),
+          actorUser: auth.user,
+          targetUserId: body.targetUserId,
+          action: body.action,
+          nextRole: body.role,
+        });
+        return sendJson(res, 200, updated);
+      }
+
+      const commChanCreateMatch = pathname.match(/^\/api\/v1\/communities\/([^/]+)\/channels$/);
+      if (commChanCreateMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const detail = communitiesService.createChannel({
+          communityId: decodeURIComponent(commChanCreateMatch[1]),
+          actorUser: auth.user,
+          name: body.name,
+          channelType: body.channelType,
+          topic: body.topic,
+        });
+        return sendJson(res, 201, detail);
+      }
+
+      const chanUpdateMatch = pathname.match(/^\/api\/v1\/channels\/([^/]+)$/);
+      if (chanUpdateMatch && method === 'PATCH') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const detail = communitiesService.updateChannel({
+          channelId: decodeURIComponent(chanUpdateMatch[1]),
+          actorUser: auth.user,
+          name: body.name,
+          topic: body.topic,
+          sortOrder: body.sortOrder,
+          isArchived: body.isArchived,
+        });
+        return sendJson(res, 200, detail);
+      }
+
+      const chanMsgMatch = pathname.match(/^\/api\/v1\/channels\/([^/]+)\/messages$/);
+      if (chanMsgMatch && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const resMsgs = communitiesService.listChannelMessages({
+          channelId: decodeURIComponent(chanMsgMatch[1]),
+          viewerUser: auth.user,
+          limit: urlObj.searchParams.get('limit') || 40,
+          before: urlObj.searchParams.get('before') || '',
+          q: urlObj.searchParams.get('q') || '',
+          parentMessageId: urlObj.searchParams.get('parentMessageId') || '',
+          pinnedOnly: urlObj.searchParams.get('pinnedOnly') === 'true',
+        });
+        return sendJson(res, 200, resMsgs);
+      }
+
+      if (chanMsgMatch && method === 'POST') {
+        if (!checkRateLimit(req, res, 'comm_msg', 35, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req, 16_000_000);
+        const message = communitiesService.postChannelMessage({
+          channelId: decodeURIComponent(chanMsgMatch[1]),
+          senderUser: auth.user,
+          content: body.content,
+          codeLanguage: body.codeLanguage,
+          parentMessageId: body.parentMessageId,
+          replyToId: body.replyToId,
+          attachmentDataUrl: body.attachmentDataUrl,
+          attachmentName: body.attachmentName,
+        });
+        return sendJson(res, 201, { message });
+      }
+
+      const chanTypingMatch = pathname.match(/^\/api\/v1\/channels\/([^/]+)\/typing$/);
+      if (chanTypingMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        return sendJson(
+          res,
+          200,
+          communitiesService.emitTyping({
+            channelId: decodeURIComponent(chanTypingMatch[1]),
+            user: auth.user,
+          })
+        );
+      }
+
+      const cmsgItemMatch = pathname.match(/^\/api\/v1\/community-messages\/([^/]+)$/);
+      if (cmsgItemMatch && method === 'PATCH') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const message = communitiesService.editChannelMessage({
+          messageId: decodeURIComponent(cmsgItemMatch[1]),
+          editorUser: auth.user,
+          content: body.content,
+        });
+        return sendJson(res, 200, { message });
+      }
+
+      if (cmsgItemMatch && method === 'DELETE') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const del = communitiesService.deleteChannelMessage({
+          messageId: decodeURIComponent(cmsgItemMatch[1]),
+          actorUser: auth.user,
+        });
+        return sendJson(res, 200, del);
+      }
+
+      const cmsgReactMatch = pathname.match(/^\/api\/v1\/community-messages\/([^/]+)\/reactions$/);
+      if (cmsgReactMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const message = communitiesService.toggleReaction({
+          messageId: decodeURIComponent(cmsgReactMatch[1]),
+          user: auth.user,
+          emoji: body.emoji,
+        });
+        return sendJson(res, 200, { message });
+      }
+
+      const cmsgPinMatch = pathname.match(/^\/api\/v1\/community-messages\/([^/]+)\/pin$/);
+      if (cmsgPinMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const message = communitiesService.togglePinMessage({
+          messageId: decodeURIComponent(cmsgPinMatch[1]),
+          actorUser: auth.user,
+        });
+        return sendJson(res, 200, { message });
+      }
+
+      const cmsgHelpfulMatch = pathname.match(/^\/api\/v1\/community-messages\/([^/]+)\/helpful$/);
+      if (cmsgHelpfulMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const resHelpful = communitiesService.markMessageHelpfulAndReward({
+          messageId: decodeURIComponent(cmsgHelpfulMatch[1]),
+          actorUser: auth.user,
+        });
+        return sendJson(res, 200, resHelpful);
+      }
+
+      const msgReportV1Match = pathname.match(/^\/api\/v1\/messages\/([^/]+)\/report$/);
+      if (msgReportV1Match && method === 'POST') {
+        if (!checkRateLimit(req, res, 'comm_report', 10, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const messageId = decodeURIComponent(msgReportV1Match[1]);
+        const msgRow = db
+          .prepare('SELECT community_id FROM community_messages WHERE id = ?')
+          .get(messageId);
+        if (!msgRow) return sendJson(res, 404, { error: 'Community message not found.' });
+        const reported = communitiesService.submitCommunityReport({
+          reporterUser: auth.user,
+          communityId: msgRow.community_id,
+          messageId,
+          reasonCategory: body.reasonCategory || 'Inappropriate Message',
+          details: body.details,
+        });
+        return sendJson(res, 201, reported);
+      }
+
+      const commReportMatch = pathname.match(/^\/api\/v1\/communities\/([^/]+)\/report$/);
+      if (commReportMatch && method === 'POST') {
+        if (!checkRateLimit(req, res, 'comm_report', 10, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const reported = communitiesService.submitCommunityReport({
+          reporterUser: auth.user,
+          communityId: decodeURIComponent(commReportMatch[1]),
+          messageId: body.messageId || null,
+          targetUserId: body.targetUserId || null,
+          reasonCategory: body.reasonCategory,
+          details: body.details,
+        });
+        return sendJson(res, 201, reported);
+      }
+
+      const commReportsListMatch = pathname.match(/^\/api\/v1\/communities\/([^/]+)\/reports$/);
+      if (commReportsListMatch && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const reports = communitiesService.listCommunityReports({
+          communityId: decodeURIComponent(commReportsListMatch[1]),
+          actorUser: auth.user,
+        });
+        return sendJson(res, 200, { reports });
+      }
+
+      const commReportResolveMatch = pathname.match(/^\/api\/v1\/community-reports\/([^/]+)\/resolve$/);
+      if (commReportResolveMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const report = communitiesService.resolveCommunityReport({
+          reportId: decodeURIComponent(commReportResolveMatch[1]),
+          actorUser: auth.user,
+          status: body.status,
+          resolutionNote: body.resolutionNote,
+          deleteMessage: Boolean(body.deleteMessage),
+          banAuthor: Boolean(body.banAuthor),
+        });
+        return sendJson(res, 200, { report });
+      }
+
+      // =========================================================================
+      // 7. MODULE B: TOINS VIRTUAL ECONOMY (/api/v1/toins/*)
+      // =========================================================================
+      if (pathname === '/api/v1/toins/wallet' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        return sendJson(res, 200, toinsService.getWalletDashboard(auth.row));
+      }
+
+      if (pathname === '/api/v1/toins/transactions' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const transactions = toinsService.listTransactions(auth.user.id, {
+          limit: urlObj.searchParams.get('limit') || 50,
+          offset: urlObj.searchParams.get('offset') || 0,
+          category: urlObj.searchParams.get('category') || null,
+        });
+        return sendJson(res, 200, { transactions });
+      }
+
+      if (pathname === '/api/v1/toins/rewards' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const dash = toinsService.getWalletDashboard(auth.row);
+        return sendJson(res, 200, {
+          rewardRules: dash.rewardRules,
+          advertisingEligibility: dash.advertisingEligibility,
+          wallet: dash.wallet,
+        });
+      }
+
+      if (pathname === '/api/v1/toins/rewards/claim' && method === 'POST') {
+        if (!checkRateLimit(req, res, 'toins_claim', 15, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const { ruleCode, sourceRef, quizAnswers, challengeSubmission, idempotencyKey } = body;
+
+        // Server-side completion verification per activity (never awards arbitrary unverified claims!)
+        const todayKey = new Date().toISOString().slice(0, 10);
+        let verifiedRef = '';
+        let eventTitle = '';
+
+        if (ruleCode === 'LEARNING_STREAK') {
+          verifiedRef = `streak:${todayKey}`;
+          eventTitle = `Daily Learning Streak Check-In (${todayKey})`;
+        } else if (ruleCode === 'COMPLETE_SKILL_QUIZ') {
+          // Verify answers against server-side TeenStack CS/Systems mastery key: [1, 2, 0]
+          const expected = [1, 2, 0];
+          const submitted = Array.isArray(quizAnswers) ? quizAnswers.map(Number) : [];
+          const correctCount = expected.filter((ans, idx) => submitted[idx] === ans).length;
+          if (correctCount < 3) {
+            return sendJson(res, 422, {
+              error: `Quiz mastery requires 3/3 correct answers (you scored ${correctCount}/3). Review the prompt and retry!`,
+              code: 'QUIZ_SCORE_INSUFFICIENT',
+            });
+          }
+          verifiedRef = String(sourceRef || `quiz:daily:${todayKey}`).slice(0, 80);
+          eventTitle = 'Passed Verified TeenStack Skill Mastery Quiz (100%)';
+        } else if (ruleCode === 'WEEKLY_CHALLENGE') {
+          const codeText = String(challengeSubmission || '').trim();
+          if (codeText.length < 25) {
+            return sendJson(res, 422, {
+              error: 'Weekly challenge requires a meaningful code or engineering writeup (>= 25 characters).',
+              code: 'CHALLENGE_SUBMISSION_TOO_SHORT',
+            });
+          }
+          const safety = domains.checkUsernameAvailability ? null : null;
+          void safety;
+          const weekKey = `${todayKey.slice(0, 7)}-W${Math.ceil(Number(todayKey.slice(8, 10)) / 7)}`;
+          verifiedRef = `weekly:${weekKey}`;
+          eventTitle = `Completed Weekly Builder Challenge (${weekKey})`;
+        } else if (ruleCode === 'COMMUNITY_EVENT') {
+          // Verify user actually participated by posting at least 1 message in a community today!
+          const msgToday = db
+            .prepare(
+              'SELECT id, community_id FROM community_messages WHERE sender_id = ? AND deleted_at IS NULL AND created_at >= ? LIMIT 1'
+            )
+            .get(auth.user.id, `${todayKey}T00:00:00.000Z`);
+          if (!msgToday) {
+            return sendJson(res, 422, {
+              error: 'Post a constructive update or reply in any TeenStack Community channel today first to claim the Community Event reward.',
+              code: 'COMMUNITY_PARTICIPATION_NOT_VERIFIED',
+            });
+          }
+          verifiedRef = `comm_event:${todayKey}`;
+          eventTitle = 'Verified Active Community Participation';
+        } else {
+          return sendJson(res, 403, {
+            error:
+              'This reward type is awarded automatically by the server upon verified lesson, project, Q&A, or hackathon completion.',
+            code: 'DIRECT_CLAIM_FORBIDDEN',
+          });
+        }
+
+        const awarded = toinsService.awardVerifiedReward({
+          userId: auth.user.id,
+          ruleCode,
+          sourceRef: verifiedRef,
+          sourceEvent: eventTitle,
+          idempotencyKey,
+        });
+
+        const freshRow = db.prepare('SELECT * FROM users WHERE id = ?').get(auth.user.id);
+        return sendJson(res, 200, {
+          ...awarded,
+          dashboard: toinsService.getWalletDashboard(freshRow),
+          user: sanitizeUser(freshRow),
+        });
+      }
+
+      if (pathname === '/api/v1/toins/ads/verify' && method === 'POST') {
+        if (!checkRateLimit(req, res, 'toins_ssv', 10, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const resSsv = toinsService.verifySponsoredRewardCallback({
+          userRow: auth.row,
+          providerEventId: body.providerEventId,
+          timestamp: body.timestamp,
+          signature: body.signature,
+        });
+        return sendJson(res, 200, resSsv);
+      }
+
+      // =========================================================================
+      // 8. MODULE C: TEENSTACK SHOP (/api/v1/shop/* & /api/v1/webhooks/payments)
+      // =========================================================================
+      if (pathname === '/api/v1/shop/products' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        return sendJson(
+          res,
+          200,
+          shopService.listCatalog(auth.user.id, {
+            kind: urlObj.searchParams.get('kind') || '',
+            categoryId: urlObj.searchParams.get('categoryId') || '',
+            q: urlObj.searchParams.get('q') || '',
+          })
+        );
+      }
+
+      if (pathname === '/api/v1/shop/digital' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        return sendJson(res, 200, shopService.listCatalog(auth.user.id, { kind: 'DIGITAL' }));
+      }
+
+      if (pathname === '/api/v1/shop/physical' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        return sendJson(res, 200, shopService.listCatalog(auth.user.id, { kind: 'PHYSICAL' }));
+      }
+
+      if (pathname === '/api/v1/shop/digital/purchase' && method === 'POST') {
+        if (!checkRateLimit(req, res, 'shop_dig_buy', 15, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const purchaseRes = shopService.purchaseDigitalWithToins({
+          user: auth.user,
+          productId: body.productId,
+          idempotencyKey: body.idempotencyKey,
+        });
+        const freshRow = db.prepare('SELECT * FROM users WHERE id = ?').get(auth.user.id);
+        return sendJson(res, 200, {
+          ...purchaseRes,
+          user: sanitizeUser(freshRow),
+        });
+      }
+
+      if (pathname === '/api/v1/shop/inventory' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        return sendJson(res, 200, shopService.getDigitalInventory(auth.user.id));
+      }
+
+      if (pathname === '/api/v1/shop/cosmetics/equip' && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const inv = shopService.equipOrUnequipCosmetic({
+          userId: auth.user.id,
+          productId: body.productId,
+          slot: body.slot,
+          equip: body.equip !== false,
+        });
+        const freshRow = db.prepare('SELECT * FROM users WHERE id = ?').get(auth.user.id);
+        return sendJson(res, 200, {
+          ...inv,
+          user: sanitizeUser(freshRow),
+        });
+      }
+
+      if (pathname === '/api/v1/shop/orders' && method === 'POST') {
+        if (!checkRateLimit(req, res, 'shop_order', 10, 60_000)) return;
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const order = shopService.createPhysicalOrder({
+          userRow: auth.row,
+          items: body.items,
+          shippingAddress: body.shippingAddress,
+          guardianEmail: body.guardianEmail,
+          idempotencyKey: body.idempotencyKey,
+        });
+        return sendJson(res, 201, { order });
+      }
+
+      if (pathname === '/api/v1/shop/orders' && method === 'GET') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        return sendJson(res, 200, { orders: shopService.listUserOrders(auth.user.id) });
+      }
+
+      if (pathname === '/api/v1/shop/orders/guardian-decision' && method === 'POST') {
+        if (!checkRateLimit(req, res, 'guardian_order', 10, 60_000)) return;
+        const body = await readJsonBody(req);
+        const order = shopService.processGuardianOrderDecision({
+          guardianToken: body.guardianToken,
+          decision: body.decision,
+        });
+        return sendJson(res, 200, { order });
+      }
+
+      const orderCancelMatch = pathname.match(/^\/api\/v1\/shop\/orders\/([^/]+)\/cancel$/);
+      if (orderCancelMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const order = shopService.cancelOrder({
+          orderId: decodeURIComponent(orderCancelMatch[1]),
+          actorUser: auth.user,
+        });
+        return sendJson(res, 200, { order });
+      }
+
+      const orderSandboxPayMatch = pathname.match(/^\/api\/v1\/shop\/orders\/([^/]+)\/sandbox-pay$/);
+      if (orderSandboxPayMatch && method === 'POST') {
+        const auth = requireActiveStudentAccount(req, res);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const order = shopService.simulateSandboxWebhookForOrder({
+          orderId: decodeURIComponent(orderSandboxPayMatch[1]),
+          outcome: body.outcome || 'payment.captured',
+        });
+        return sendJson(res, 200, { order });
+      }
+
+      if (pathname === '/api/v1/webhooks/payments' && method === 'POST') {
+        const rawBuf = await readRawBody(req, 1_000_000);
+        const result = shopService.handlePaymentProviderWebhook({
+          rawBodyBuffer: rawBuf,
+          signatureHeader: req.headers['x-payment-signature'] || '',
+          timestampHeader: req.headers['x-payment-timestamp'] || '',
+          eventIdHeader: req.headers['x-payment-event-id'] || '',
+        });
+        return sendJson(res, 200, result);
+      }
+
+      // =========================================================================
+      // 9. MODULE D: RBAC ADMIN DASHBOARD (/api/v1/admin/*)
+      // =========================================================================
+      if (pathname === '/api/v1/admin/overview' && method === 'GET') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        return sendJson(res, 200, adminService.getAnalyticsOverview());
+      }
+
+      if (pathname === '/api/v1/admin/users' && method === 'GET') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        return sendJson(res, 200, {
+          users: adminService.searchUsersForAdmin(urlObj.searchParams.get('q') || ''),
+        });
+      }
+
+      const adminUserStatusMatch = pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)\/status$/);
+      if (adminUserStatusMatch && method === 'POST') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        const body = await readJsonBody(req);
+        const updatedUser = adminService.updateUserAccountOrWalletStatus({
+          actorId: adminAuth.user.id,
+          targetUserId: decodeURIComponent(adminUserStatusMatch[1]),
+          accountStatus: body.accountStatus,
+          walletStatus: body.walletStatus,
+          reason: body.reason,
+        });
+        return sendJson(res, 200, { user: updatedUser });
+      }
+
+      if (pathname === '/api/v1/admin/communities/reports' && method === 'GET') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        return sendJson(res, 200, {
+          reports: communitiesService.listCommunityReports({
+            actorUser: { id: adminAuth.user.id, role: 'compliance_admin' },
+          }),
+        });
+      }
+
+      const adminRuleMatch = pathname.match(/^\/api\/v1\/admin\/toins\/rules\/([^/]+)$/);
+      if (adminRuleMatch && method === 'PUT') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        const body = await readJsonBody(req);
+        const rule = toinsService.adminUpdateRewardRule({
+          actorId: adminAuth.user.id,
+          ruleCode: decodeURIComponent(adminRuleMatch[1]),
+          toinsAmount: body.toinsAmount,
+          dailyLimitCount: body.dailyLimitCount,
+          weeklyLimitCount: body.weeklyLimitCount,
+          cooldownSeconds: body.cooldownSeconds,
+          isActive: body.isActive,
+        });
+        return sendJson(res, 200, { rule });
+      }
+
+      if (pathname === '/api/v1/admin/toins/config' && method === 'PUT') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        const body = await readJsonBody(req);
+        const config = toinsService.adminUpdateEconomyConfig({
+          actorId: adminAuth.user.id,
+          dailyEarnCap: body.dailyEarnCap,
+          weeklyEarnCap: body.weeklyEarnCap,
+          maxWalletBalance: body.maxWalletBalance,
+          promoMultiplier: body.promoMultiplier,
+          promoCampaignName: body.promoCampaignName,
+        });
+        return sendJson(res, 200, { config });
+      }
+
+      if (pathname === '/api/v1/admin/toins/adjust' && method === 'POST') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        const body = await readJsonBody(req);
+        const wallet = toinsService.adminAdjustOrReverseToins({
+          actorId: adminAuth.user.id,
+          targetUserId: body.targetUserId,
+          amount: body.amount,
+          direction: body.direction,
+          reason: body.reason,
+          reverseTxId: body.reverseTxId || null,
+        });
+        return sendJson(res, 200, { wallet });
+      }
+
+      if (pathname === '/api/v1/admin/shop/products' && method === 'POST') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        const body = await readJsonBody(req, 12_000_000);
+        const product = adminService.upsertShopProduct({
+          actorId: adminAuth.user.id,
+          ...body,
+        });
+        return sendJson(res, 201, { product });
+      }
+
+      if (pathname === '/api/v1/admin/shop/orders' && method === 'GET') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        return sendJson(res, 200, { orders: adminService.listAllOrdersForAdmin() });
+      }
+
+      const adminFulfillMatch = pathname.match(/^\/api\/v1\/admin\/shop\/orders\/([^/]+)\/fulfill$/);
+      if (adminFulfillMatch && method === 'POST') {
+        const adminAuth = requireComplianceAdmin(req, res);
+        if (!adminAuth) return;
+        const body = await readJsonBody(req);
+        const order = adminService.updateOrderShipmentOrRefund({
+          actorId: adminAuth.user.id,
+          orderId: decodeURIComponent(adminFulfillMatch[1]),
+          action: body.action,
+          reason: body.reason,
+        });
+        return sendJson(res, 200, { order });
+      }
+
       // Serve static production frontend from dist/
       if (fs.existsSync(distPath)) {
         const safeRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
@@ -1756,6 +2485,10 @@ export function createTeenStackServer({
     engine,
     services,
     domains,
+    toinsService,
+    communitiesService,
+    shopService,
+    adminService,
     getPostgres: () => ensurePostgresInstance(),
     syncPostgres,
   };

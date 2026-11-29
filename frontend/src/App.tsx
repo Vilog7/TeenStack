@@ -14,6 +14,10 @@ import { ChatsView } from './components/pages/ChatsView';
 import { CreateView, QuickCreateModal } from './components/pages/CreateView';
 import { LearnView } from './components/pages/LearnView';
 import { ProfileView } from './components/pages/ProfileView';
+import { CommunitiesView } from './components/pages/CommunitiesView';
+import { ToinsWalletView } from './components/pages/ToinsWalletView';
+import { ShopView } from './components/pages/ShopView';
+import { AdminDashboardView } from './components/pages/AdminDashboardView';
 import { ExpandedPostModal } from './components/feed/ExpandedPostModal';
 import { SearchModal } from './components/overlays/SearchModal';
 import { PEER_STUDENTS, OPPORTUNITIES, COURSES, CHAT_THREADS } from './data/catalog';
@@ -42,6 +46,10 @@ const VALID_ROUTES: AppRoute[] = [
   'home',
   'posts',
   'opportunities',
+  'communities',
+  'toins',
+  'shop',
+  'admin',
   'chats',
   'create',
   'learn',
@@ -70,6 +78,7 @@ export function App() {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [threads, setThreads] = useState<ChatThread[]>(CHAT_THREADS);
   const [unreadChatsCount, setUnreadChatsCount] = useState<number>(3);
+  const [unreadCommunitiesCount, setUnreadCommunitiesCount] = useState<number>(0);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [peers, setPeers] = useState<PeerStudent[]>(PEER_STUDENTS);
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>(OPPORTUNITIES);
@@ -142,6 +151,9 @@ export function App() {
       }
       if (boot.friendIds && boot.friendIds.length > 0) {
         setConnectedIds(new Set(boot.friendIds));
+      }
+      if (boot.communitiesOverview) {
+        setUnreadCommunitiesCount(boot.communitiesOverview.totalUnreadCount || 0);
       }
     } catch {
       try {
@@ -394,7 +406,19 @@ export function App() {
     !mustCompleteSetup &&
     route !== 'parent-portal' &&
     route !== 'verification' &&
-    ['home', 'posts', 'opportunities', 'chats', 'create', 'learn', 'profile'].includes(route);
+    [
+      'home',
+      'posts',
+      'opportunities',
+      'communities',
+      'toins',
+      'shop',
+      'admin',
+      'chats',
+      'create',
+      'learn',
+      'profile',
+    ].includes(route);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -460,6 +484,7 @@ export function App() {
             activeSection={route as NavSection}
             user={user}
             unreadChatsCount={unreadChatsCount}
+            unreadCommunitiesCount={unreadCommunitiesCount}
             ambientPaused={ambientPaused}
             onToggleAmbient={() => setAmbientPaused((v) => !v)}
             onNavigate={(sec) => {
@@ -592,6 +617,35 @@ export function App() {
                     }}
                   />
                 )}
+
+                {route === 'communities' && (
+                  <CommunitiesView
+                    user={user}
+                    onRefreshWalletBalance={async () => {
+                      const meRes = await api.me();
+                      if (meRes.user) setUser(meRes.user);
+                    }}
+                    onInspectMember={handleInspectAuthor}
+                  />
+                )}
+
+                {route === 'toins' && (
+                  <ToinsWalletView
+                    user={user}
+                    onUpdateUser={setUser}
+                    onNavigate={(sec) => navigate(sec)}
+                  />
+                )}
+
+                {route === 'shop' && (
+                  <ShopView
+                    user={user}
+                    onUpdateUser={setUser}
+                    onNavigate={(sec) => navigate(sec)}
+                  />
+                )}
+
+                {route === 'admin' && <AdminDashboardView user={user} />}
 
                 {route === 'chats' && (
                   <ChatsView
