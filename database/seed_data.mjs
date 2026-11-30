@@ -359,14 +359,6 @@ export const SEED_MESSAGES = [
     minutesAgo: 28,
   },
   {
-    id: 'm2',
-    threadId: 'thread-maya',
-    senderId: 'usr-demo-arav',
-    senderName: 'Arav Sharma',
-    text: '100% down! I can bring the interactive camera rig and spring inspector panel.',
-    minutesAgo: 24,
-  },
-  {
     id: 'm3',
     threadId: 'thread-maya',
     senderId: 'peer-maya',

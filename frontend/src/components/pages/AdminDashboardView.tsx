@@ -35,7 +35,7 @@ export function AdminDashboardView({ user }: AdminDashboardViewProps) {
   const [banner, setBanner] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
 
   // Economy adjustment form
-  const [adjUserId, setAdjUserId] = useState('usr-demo-arav');
+  const [adjUserId, setAdjUserId] = useState('');
   const [adjAmount, setAdjAmount] = useState(50);
   const [adjDirection, setAdjDirection] = useState<1 | -1>(1);
   const [adjReason, setAdjReason] = useState('Verified National Hackathon Finalist Grant');

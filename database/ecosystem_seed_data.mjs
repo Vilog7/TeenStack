@@ -196,7 +196,6 @@ export const SEED_COMMUNITIES = [
     ],
     initialMembers: [
       { userId: 'peer-zara', role: 'owner' },
-      { userId: 'usr-demo-arav', role: 'admin' },
       { userId: 'peer-maya', role: 'moderator' },
       { userId: 'peer-rohan', role: 'member' },
       { userId: 'peer-kai', role: 'member' },
@@ -226,7 +225,6 @@ export const SEED_COMMUNITIES = [
     ],
     initialMembers: [
       { userId: 'peer-rohan', role: 'owner' },
-      { userId: 'usr-demo-arav', role: 'member' },
       { userId: 'peer-kai', role: 'moderator' },
     ],
   },
@@ -253,7 +251,6 @@ export const SEED_COMMUNITIES = [
     initialMembers: [
       { userId: 'peer-maya', role: 'owner' },
       { userId: 'peer-ananya', role: 'admin' },
-      { userId: 'usr-demo-arav', role: 'member' },
     ],
   },
   {
@@ -282,13 +279,13 @@ export const SEED_COMMUNITIES = [
   },
   {
     id: 'comm-hackathon-hub',
-    ownerId: 'usr-demo-arav',
+    ownerId: 'peer-maya',
     name: 'India Teen Hackathons',
     slug: 'india-teen-hackathons',
     description:
       'Find teammates, polish 3-minute demo pitches, and ship winning projects for national youth hackathons.',
     category: 'Hackathons',
-    iconUrl: 'images/avatars/arav.jpg',
+    iconUrl: 'images/avatars/maya.jpg',
     bannerUrl: 'images/posts/hackathon-win.jpg',
     visibility: 'public',
     rulesText: '1. Mention your stack & timezone in #team-finder.\n2. Ship original student-built code.',
@@ -301,8 +298,7 @@ export const SEED_COMMUNITIES = [
       { slug: 'questions', name: 'questions', type: 'qa', topic: 'Deployment, APIs & demo video advice' },
     ],
     initialMembers: [
-      { userId: 'usr-demo-arav', role: 'owner' },
-      { userId: 'peer-maya', role: 'admin' },
+      { userId: 'peer-maya', role: 'owner' },
       { userId: 'peer-rohan', role: 'moderator' },
       { userId: 'peer-ananya', role: 'member' },
     ],

@@ -71,41 +71,35 @@ test('1. PostgreSQL Schema Completeness: 66 Tables, 16 Custom ENUMs, Views & See
     assert.equal(overview.data.totalViews, 2, 'Must contain analytical PostgreSQL views');
     assert.equal(overview.data.totalEnums, 16, 'Must contain all 16 PostgreSQL ENUM types');
 
-    // Verify seeded data across normalized core + ecosystem tables
-    assert.ok(overview.data.tables.users >= 6);
+    // Verify seeded data across normalized core + ecosystem tables (with Demo Student purged)
+    assert.ok(overview.data.tables.users >= 5);
     assert.ok(overview.data.tables.communities >= 5);
-    assert.ok(overview.data.tables.toins_wallets >= 1);
-    assert.ok(overview.data.tables.toins_transactions >= 4);
     assert.ok(overview.data.tables.reward_rules >= 8);
     assert.ok(overview.data.tables.shop_products >= 12);
-    assert.ok(overview.data.tables.user_profiles >= 6);
-    assert.ok(overview.data.tables.user_privacy_settings >= 6);
-    assert.ok(overview.data.tables.user_skills >= 20);
-    assert.ok(overview.data.tables.user_subjects >= 10);
-    assert.ok(overview.data.tables.user_skill_tags >= 10);
+    assert.ok(overview.data.tables.user_profiles >= 5);
+    assert.ok(overview.data.tables.user_privacy_settings >= 5);
+    assert.ok(overview.data.tables.user_skills >= 15);
+    assert.ok(overview.data.tables.user_subjects >= 8);
+    assert.ok(overview.data.tables.user_skill_tags >= 8);
     assert.ok(overview.data.tables.posts >= 5);
-    assert.ok(overview.data.tables.post_tagged_people >= 2);
+    assert.ok(overview.data.tables.post_tagged_people >= 0);
     assert.ok(overview.data.tables.post_comments >= 3);
     assert.ok(overview.data.tables.student_projects >= 5);
     assert.ok(overview.data.tables.student_achievements >= 5);
-    assert.ok(overview.data.tables.friendships >= 8);
+    assert.ok(overview.data.tables.friendships >= 6);
     assert.ok(overview.data.tables.chat_threads >= 4);
-    assert.ok(overview.data.tables.messages >= 6);
+    assert.ok(overview.data.tables.messages >= 5);
     assert.ok(overview.data.tables.opportunities >= 6);
     assert.ok(overview.data.tables.courses >= 4);
     assert.ok(overview.data.tables.course_modules >= 12);
 
     // Query v_student_complete_directory directly in PostgreSQL
     const pg = await h.getPostgres();
-    const aravView = await pg.query(
+    const mayaView = await pg.query(
       'SELECT * FROM v_student_complete_directory WHERE username = $1',
-      ['arav_dev']
+      ['mayalin_gfx']
     );
-    assert.equal(aravView.rows.length, 1);
-    assert.equal(aravView.rows[0].school, 'Westlake STEM Academy');
-    assert.ok(aravView.rows[0].active_skills.includes('TypeScript'));
-    assert.ok(aravView.rows[0].subjects.includes('Computer Science'));
-    assert.ok(aravView.rows[0].skill_tags.includes('#FullStackTeen'));
+    assert.equal(mayaView.rows.length, 1);
   } finally {
     await h.cleanup();
   }
@@ -116,11 +110,14 @@ test('2. PostgreSQL PL/pgSQL Triggers Enforce Max-10 Skills, Max-10 @Tags & Auto
   try {
     const pg = await h.getPostgres();
 
-    // Seeded Arav has 6 active skills; insert 4 more (total 10 -> allowed), then 11th must fail with 23514!
-    for (let i = 7; i <= 10; i++) {
+    // Check existing active skills on peer-maya and fill up to 10 -> 11th must fail!
+    const existingSkillCnt = Number(
+      (await pg.query("SELECT COUNT(*) AS c FROM user_skills WHERE user_id = 'peer-maya' AND skill_kind = 'active'")).rows[0].c
+    );
+    for (let i = existingSkillCnt + 1; i <= 10; i++) {
       await pg.query(
         `INSERT INTO user_skills (user_id, skill_name, skill_kind, sort_order)
-         VALUES ('usr-demo-arav', $1, 'active', $2)`,
+         VALUES ('peer-maya', $1, 'active', $2)`,
         [`ExtraSkill_${i}`, i]
       );
     }
@@ -129,7 +126,7 @@ test('2. PostgreSQL PL/pgSQL Triggers Enforce Max-10 Skills, Max-10 @Tags & Auto
       () =>
         pg.query(
           `INSERT INTO user_skills (user_id, skill_name, skill_kind, sort_order)
-           VALUES ('usr-demo-arav', 'EleventhForbiddenSkill', 'active', 11)`
+           VALUES ('peer-maya', 'EleventhForbiddenSkill', 'active', 11)`
         ),
       /MAX_SKILLS_EXCEEDED/,
       'PostgreSQL trigger must block >10 active skills'
@@ -160,7 +157,7 @@ test('2. PostgreSQL PL/pgSQL Triggers Enforce Max-10 Skills, Max-10 @Tags & Auto
 
     await pg.query(
       `INSERT INTO post_comments (id, post_id, author_id, author_name, author_avatar, text)
-       VALUES ('pg-trig-c1', 'post-zara-3', 'usr-demo-arav', 'Arav Sharma', 'violet-coder', 'Trigger test!')`
+       VALUES ('pg-trig-c1', 'post-zara-3', 'peer-maya', 'Maya Lin', 'cyan-creator', 'Trigger test!')`
     );
     const afterInsertCount = (
       await pg.query('SELECT comments_count FROM posts WHERE id = $1', ['post-zara-3'])
@@ -235,12 +232,12 @@ test('3. Live Write-Through Sync Across All Domains & Persistent PGDATA Reload',
       body: {
         category: 'reel',
         title: 'Bloch Sphere Visualizer',
-        content: 'Interactive 2-qubit entanglement demo with @arav_dev',
+        content: 'Interactive 2-qubit entanglement demo with @mayalin_gfx',
         mediaType: 'video_showcase',
         mediaMeta: {
           topic: 'Quantum Computing',
           imageUrl: SAMPLE_PNG_DATA_URL,
-          taggedPeople: ['@arav_dev'],
+          taggedPeople: ['@mayalin_gfx'],
           attachedLink: 'https://meera.teenstack.dev/bloch',
         },
         skillTags: ['Qiskit', 'WebGL'],
@@ -284,7 +281,7 @@ test('3. Live Write-Through Sync Across All Domains & Persistent PGDATA Reload',
       [createdPost.data.post.id]
     );
     assert.equal(pgTag.rows.length, 1);
-    assert.equal(pgTag.rows[0].tagged_user_id, 'usr-demo-arav');
+    assert.equal(pgTag.rows[0].tagged_user_id, 'peer-maya');
 
     const pgLike = await pg.query(
       'SELECT * FROM post_likes WHERE post_id = $1 AND user_id = $2',

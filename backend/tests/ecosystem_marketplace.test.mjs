@@ -145,12 +145,18 @@ async function createVerifiedStudent(
 test('1. Communities: Creation, Unique Slug Validation, Role Permissions, Messaging, Q&A +10 Ƭ Reward & Moderation', async () => {
   const h = await startEcosystemTestServer();
   try {
-    const aravLogin = await h.apiCall('/api/auth/login', {
+    // Verify Demo Student backend account (`arav@teenstack.edu`) is removed and cannot log in
+    const demoRemovedCheck = await h.apiCall('/api/auth/login', {
       method: 'POST',
       body: { identifier: 'arav@teenstack.edu', password: 'TeenStack@2026' },
     });
-    assert.equal(aravLogin.status, 200);
-    const ownerToken = aravLogin.data.token;
+    assert.equal(demoRemovedCheck.status, 401);
+
+    const ownerStudent = await createVerifiedStudent(h, {
+      username: 'kabir_founder',
+      email: 'kabir@teenstack.edu',
+    });
+    const ownerToken = ownerStudent.token;
 
     const peer = await createVerifiedStudent(h, {
       username: 'riya_builder',
@@ -389,12 +395,18 @@ test('2. Toins Ledger Integrity, Duplicate Reward Prevention, Quiz Validation & 
 test('3. Digital Shop: Atomic Purchases, Insufficient Toins, Duplicate Prevention & Exclusive Cosmetic Slots', async () => {
   const h = await startEcosystemTestServer();
   try {
-    // Seeded Arav starts with 515 Ƭ
-    const aravLogin = await h.apiCall('/api/auth/login', {
-      method: 'POST',
-      body: { identifier: 'arav@teenstack.edu', password: 'TeenStack@2026' },
+    const buyer = await createVerifiedStudent(h, {
+      username: 'ishaan_shopper',
+      email: 'ishaan@teenstack.edu',
     });
-    const token = aravLogin.data.token;
+    const token = buyer.token;
+    h.toinsService.adminAdjustOrReverseToins({
+      actorId: 'usr-admin-compliance',
+      targetUserId: buyer.userId,
+      amount: 515,
+      direction: 1,
+      reason: 'Test initial Toins grant',
+    });
 
     // 3.1 Buy Frame A (`prod-dig-cyan-pulse-frame` = 180 Ƭ) with same idempotency key in parallel -> charged ONCE!
     const [p1, p2] = await Promise.all([
@@ -474,11 +486,12 @@ test('3. Digital Shop: Atomic Purchases, Insufficient Toins, Duplicate Preventio
 test('4. Physical Shop: Guardian Approval Gate, Stock Depletion, Signed Payment Webhooks, Replays & Restock', async () => {
   const h = await startEcosystemTestServer();
   try {
-    const aravLogin = await h.apiCall('/api/auth/login', {
-      method: 'POST',
-      body: { identifier: 'arav@teenstack.edu', password: 'TeenStack@2026' },
+    const minorBuyer = await createVerifiedStudent(h, {
+      username: 'tara_minor16',
+      email: 'tara@teenstack.edu',
+      ageScenario: 'VERIFIED_13_17',
     });
-    const minorToken = aravLogin.data.token; // Arav is VERIFIED_13_17
+    const minorToken = minorBuyer.token;
 
     // 4.1 Minor student creates physical order -> enters AWAITING_GUARDIAN_APPROVAL & reserves inventory
     const beforeCat = await h.apiCall('/api/v1/shop/physical', { token: minorToken });
@@ -604,9 +617,9 @@ test('4. Physical Shop: Guardian Approval Gate, Stock Depletion, Signed Payment 
 test('5. RBAC Admin Control Panel & Clean Production Boot (Zero Fake Seed Data in Production)', async () => {
   const h = await startEcosystemTestServer();
   try {
-    const studentLogin = await h.apiCall('/api/auth/login', {
-      method: 'POST',
-      body: { identifier: 'arav@teenstack.edu', password: 'TeenStack@2026' },
+    const normalStudent = await createVerifiedStudent(h, {
+      username: 'neha_student',
+      email: 'neha@teenstack.edu',
     });
     const adminLogin = await h.apiCall('/api/auth/login', {
       method: 'POST',
@@ -617,14 +630,13 @@ test('5. RBAC Admin Control Panel & Clean Production Boot (Zero Fake Seed Data i
 
     // 5.1 Student strictly blocked from /api/v1/admin/* (403)
     const studentAdminTry = await h.apiCall('/api/v1/admin/overview', {
-      token: studentLogin.data.token,
+      token: normalStudent.token,
     });
     assert.equal(studentAdminTry.status, 403);
 
     // 5.2 Compliance admin can inspect analytics, edit reward rules, grant/reverse Toins & publish products
     const ov = await h.apiCall('/api/v1/admin/overview', { token: adminLogin.data.token });
     assert.equal(ov.status, 200);
-    assert.ok(ov.data.metrics.totalToinsIssued >= 515);
 
     const ruleEdit = await h.apiCall('/api/v1/admin/toins/rules/LEARNING_STREAK', {
       method: 'PUT',
@@ -638,14 +650,14 @@ test('5. RBAC Admin Control Panel & Clean Production Boot (Zero Fake Seed Data i
       method: 'POST',
       token: adminLogin.data.token,
       body: {
-        targetUserId: 'usr-demo-arav',
+        targetUserId: normalStudent.userId,
         amount: 50,
         direction: 1,
         reason: 'Science Olympiad Bonus',
       },
     });
     assert.equal(adj.status, 200);
-    assert.equal(adj.data.wallet.available_balance, 565);
+    assert.equal(adj.data.wallet.available_balance, 50);
   } finally {
     await h.cleanup();
   }

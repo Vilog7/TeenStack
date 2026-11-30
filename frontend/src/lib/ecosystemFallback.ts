@@ -125,7 +125,7 @@ const STATIC_SEED_COMMUNITIES: CommunitySummary[] = [
   },
   {
     id: 'comm-hackathon-hq',
-    ownerId: 'usr-demo-arav',
+    ownerId: 'peer-maya',
     name: 'National Teen Hackathon HQ',
     slug: 'hackathon-hq',
     description:

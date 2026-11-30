@@ -42,25 +42,24 @@ const STATIC_INTERACTIONS_KEY = 'teenstack_static_interactions_v2';
 const STATIC_PARENT_INVITES_KEY = 'teenstack_static_parent_invites_v1';
 
 const DEFAULT_DEMO_USER: UserAccount & { passwordPlain?: string } = {
-  id: 'usr-demo-arav',
-  fullName: 'Arav Sharma',
-  username: 'arav_dev',
-  email: 'arav@teenstack.edu',
-  phone: '••••••4312',
-  rawPhone: '+91 98201 44312',
+  id: 'guest-fallback-student',
+  fullName: 'TeenStack Student',
+  username: 'student_builder',
+  email: 'student@teenstack.edu',
+  phone: '',
+  rawPhone: '',
   dob: '2009-05-14',
   declaredDob: '2009-05-14',
   verifiedAgeBand: 'VERIFIED_13_17',
   accountStatus: 'ACTIVE',
   role: 'student',
-  toinsBalance: 515,
+  toinsBalance: 0,
   equippedCosmetics: {},
   age: 17,
   marketingOptIn: false,
   onboardingStep: 5,
   onboardingCompleted: true,
-  passwordPlain: 'TeenStack@2026',
-  createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 30).toISOString(),
+  createdAt: new Date().toISOString(),
   profile: {
     subjects: ['Computer Science', 'Physics', 'Applied Mathematics', 'Product Design'],
     educationLevel: 'High School Junior (Grade 11)',
@@ -242,14 +241,6 @@ const INITIAL_SEED_MESSAGES: ChatMessage[] = [
     createdAt: new Date(Date.now() - 1000 * 60 * 28).toISOString(),
   },
   {
-    id: 'm2',
-    threadId: 'thread-maya',
-    senderId: 'usr-demo-arav',
-    senderName: 'Arav Sharma',
-    text: '100% down! I can bring the interactive camera rig and spring inspector panel.',
-    createdAt: new Date(Date.now() - 1000 * 60 * 24).toISOString(),
-  },
-  {
     id: 'm3',
     threadId: 'thread-maya',
     senderId: 'peer-maya',
@@ -319,11 +310,10 @@ function saveJson<T>(key: string, value: T) {
 }
 
 function getStaticUsers(): (UserAccount & { passwordPlain?: string })[] {
-  const list = loadJson<(UserAccount & { passwordPlain?: string })[]>(STATIC_USERS_KEY, []);
-  if (list.length === 0) {
-    saveJson(STATIC_USERS_KEY, [DEFAULT_DEMO_USER]);
-    return [DEFAULT_DEMO_USER];
-  }
+  const list = loadJson<(UserAccount & { passwordPlain?: string })[]>(STATIC_USERS_KEY, []).filter(
+    (u) => u.id !== 'usr-demo-arav' && u.email.toLowerCase() !== 'arav@teenstack.edu'
+  );
+  saveJson(STATIC_USERS_KEY, list);
   return list;
 }
 
@@ -413,7 +403,7 @@ export const api = {
         (u) => u.email.toLowerCase() === clean || u.username.toLowerCase() === clean
       );
       if (!found || (found.passwordPlain && found.passwordPlain !== payload.password)) {
-        throw new Error('Invalid credentials. Try demo account arav@teenstack.edu / TeenStack@2026.');
+        throw new Error('Invalid email/username or password.');
       }
       const token = `static-tok-${Date.now()}`;
       setStoredToken(token);

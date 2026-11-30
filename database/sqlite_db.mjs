@@ -140,6 +140,32 @@ export function initializeDatabase({ dbPath, cryptoCtx, seedDemo = true }) {
   // Always seed baseline configurable Toins reward rules, economy caps, and shop category taxonomy
   seedBaselineEconomyAndCategories(db);
 
+  // Purge legacy demo student account (`usr-demo-arav`) if present in an upgraded database
+  const legacyDemo = db.prepare("SELECT id FROM users WHERE id = 'usr-demo-arav'").get();
+  if (legacyDemo) {
+    db.exec(`
+      UPDATE communities SET owner_id = 'peer-maya' WHERE owner_id = 'usr-demo-arav';
+      DELETE FROM sessions WHERE user_id = 'usr-demo-arav';
+      DELETE FROM equipped_cosmetics WHERE user_id = 'usr-demo-arav';
+      DELETE FROM digital_inventory WHERE user_id = 'usr-demo-arav';
+      DELETE FROM reward_verifications WHERE user_id = 'usr-demo-arav';
+      DELETE FROM reward_claims WHERE user_id = 'usr-demo-arav';
+      DELETE FROM reward_events WHERE user_id = 'usr-demo-arav';
+      DELETE FROM toins_transactions WHERE user_id = 'usr-demo-arav';
+      DELETE FROM toins_wallets WHERE user_id = 'usr-demo-arav';
+      DELETE FROM community_members WHERE user_id = 'usr-demo-arav';
+      DELETE FROM community_messages WHERE sender_id = 'usr-demo-arav';
+      DELETE FROM course_module_progress WHERE user_id = 'usr-demo-arav';
+      DELETE FROM chat_participants WHERE user_id = 'usr-demo-arav';
+      DELETE FROM messages WHERE sender_id = 'usr-demo-arav';
+      DELETE FROM notifications WHERE user_id = 'usr-demo-arav';
+      DELETE FROM friendships WHERE user_id = 'usr-demo-arav' OR friend_id = 'usr-demo-arav';
+      DELETE FROM student_projects WHERE user_id = 'usr-demo-arav';
+      DELETE FROM student_achievements WHERE user_id = 'usr-demo-arav';
+      DELETE FROM users WHERE id = 'usr-demo-arav';
+    `);
+  }
+
   // Upgrade any pre-existing legacy rows so PII is encrypted at rest and lookup hashes are populated
   const allUsers = db.prepare('SELECT * FROM users').all();
   for (const row of allUsers) {
@@ -151,7 +177,7 @@ export function initializeDatabase({ dbPath, cryptoCtx, seedDemo = true }) {
     const encEmail = cryptoCtx.encryptPII(normalizeEmail(rawEmail));
     const encMobile = rawMobile ? cryptoCtx.encryptPII(rawMobile) : '';
     const encDob = rawDob ? cryptoCtx.encryptPII(rawDob) : '';
-    const isSeededAccount = row.id === 'usr-demo-arav' || row.id.startsWith('peer-');
+    const isSeededAccount = row.id.startsWith('peer-');
     const nextStatus =
       isSeededAccount && !cryptoCtx.isProd
         ? 'ACTIVE'
@@ -182,97 +208,8 @@ export function initializeDatabase({ dbPath, cryptoCtx, seedDemo = true }) {
 function seedFullPlatformEcosystem(db, cryptoCtx) {
   const nowIso = new Date().toISOString();
 
-  // 1. Seed Demo Student + 5 Verified Peer Students (in non-prod)
+  // 1. Seed 5 Verified Peer Students (in non-prod)
   if (!cryptoCtx.isProd) {
-    const aravExists = db.prepare("SELECT id FROM users WHERE id = 'usr-demo-arav'").get();
-    if (!aravExists) {
-      const demoProfile = {
-        subjects: ['Computer Science', 'Physics', 'Applied Mathematics', 'Product Design'],
-        educationLevel: 'High School Junior (Grade 11)',
-        school: 'Westlake STEM Academy',
-        careerInterests: ['AI Systems Engineering', 'Interactive Web Interfaces', 'EdTech Founders'],
-        skills: ['TypeScript', 'React', 'Python', 'UI Systems', 'Shader Art', 'Figma'],
-        generatedTags: ['#FullStackTeen', '#CreativeCoder', '#AISystems', '#UIArchitect'],
-        experienceYears: 2,
-        projectsCompleted: 3,
-        ratePerProject: '₹12,000 / milestone',
-        targetClients: '4 student labs & indie teams',
-        achievements: [
-          '1st Place — National Teen AI Buildathon 2026',
-          'Open Source Contributor (1.4k GitHub Stars)',
-          'AP CS Principles Perfect Score',
-        ],
-        competitions: ['Global Youth Robotics Cup', 'MIT Blueprint High School Hackathon'],
-        careerAim: 'Build collaborative learning tools that turn curiosity into shipped software.',
-        desiredField: 'Human-Centered AI & Design Engineering',
-        skillsToLearn: ['Rust', 'WebGPU', 'Distributed Systems'],
-        avatarUrl: '',
-        avatarPreset: 'violet-coder',
-        bio: '17yo design engineer & CS lead @ Westlake Robotics. Building interactive study tools, WebGL simulations, and student dev communities.',
-        portfolioUrl: 'https://arav.teenstack.dev',
-        portfolioProjects: [
-          {
-            id: 'proj-1',
-            title: 'Solaris Terrain Lab',
-            summary: 'Interactive procedural mountain & atmospheric light simulator for Physics classes.',
-            link: 'https://solaris.teenstack.dev',
-            tag: 'WebGL · TypeScript',
-          },
-          {
-            id: 'proj-2',
-            title: 'PulseNote Peer Tutor',
-            summary: 'Real-time collaborative LaTeX + voice whiteboard used by 420+ high school students.',
-            link: 'https://pulsenote.teenstack.dev',
-            tag: 'React · WebSockets',
-          },
-          {
-            id: 'proj-3',
-            title: 'EcoSense Micro-Grid',
-            summary: 'ESP32 solar telemetry dashboard tracking school rooftop output with anomaly alerts.',
-            link: 'https://ecosense.teenstack.dev',
-            tag: 'IoT · Python',
-          },
-        ],
-        privacy: {
-          profileVisibility: 'students_only',
-          dmPermission: 'verified_students',
-          hideContactInfo: true,
-          guardianEmail: '',
-          contentSafetyFilter: true,
-        },
-      };
-
-      const demoEmail = 'arav@teenstack.edu';
-      const demoMobile = '+91 98201 44312';
-      db.prepare(`
-        INSERT INTO users (
-          id, full_name, username, email, email_lookup_hash, mobile, mobile_lookup_hash,
-          password_hash, declared_dob, verified_age_band, account_status, role,
-          age, marketing_opt_in, onboarding_step, onboarding_completed, profile_json, last_active_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        'usr-demo-arav',
-        'Arav Sharma',
-        'arav_dev',
-        cryptoCtx.encryptPII(demoEmail),
-        cryptoCtx.blindIndex('email', normalizeEmail(demoEmail)),
-        cryptoCtx.encryptPII(demoMobile),
-        cryptoCtx.blindIndex('mobile', normalizeMobile(demoMobile)),
-        hashPassword('TeenStack@2026'),
-        cryptoCtx.encryptPII('2009-05-14'),
-        'VERIFIED_13_17',
-        'ACTIVE',
-        'student',
-        17,
-        0,
-        5,
-        1,
-        JSON.stringify(demoProfile),
-        nowIso,
-        new Date(Date.now() - 1000 * 60 * 60 * 24 * 30).toISOString()
-      );
-    }
-
     // Seed the 5 Peer Students as real relational rows in `users`, `student_projects`, `student_achievements`
     for (const peer of SEED_PEER_USERS) {
       const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(peer.id);
@@ -376,7 +313,6 @@ function seedFullPlatformEcosystem(db, cryptoCtx) {
     const friendCount = db.prepare('SELECT COUNT(*) as c FROM friendships').get().c;
     if (friendCount === 0) {
       const pairs = [
-        ['usr-demo-arav', 'peer-maya'],
         ['peer-maya', 'peer-rohan'],
         ['peer-maya', 'peer-ananya'],
         ['peer-rohan', 'peer-kai'],
@@ -631,17 +567,6 @@ function seedFullPlatformEcosystem(db, cryptoCtx) {
         insMod.run(`${c.id}:${m.code}`, c.id, m.code, m.title, m.duration, mIdx);
       });
     });
-
-    // Seed initial demo module progress for usr-demo-arav if present
-    const arav = db.prepare("SELECT id FROM users WHERE id = 'usr-demo-arav'").get();
-    if (arav) {
-      const insProg = db.prepare(
-        'INSERT OR IGNORE INTO course_module_progress (user_id, course_id, module_code, completed_at) VALUES (?, ?, ?, ?)'
-      );
-      insProg.run('usr-demo-arav', 'course-1', 'm1', nowIso);
-      insProg.run('usr-demo-arav', 'course-1', 'm2', nowIso);
-      insProg.run('usr-demo-arav', 'course-2', 'm1', nowIso);
-    }
   }
 
   // 5. Seed Chat Threads, Participants & Messages
@@ -657,10 +582,6 @@ function seedFullPlatformEcosystem(db, cryptoCtx) {
     `);
 
     for (const t of SEED_CHAT_THREADS) {
-      const directKey =
-        t.peerId && !cryptoCtx.isProd
-          ? ['usr-demo-arav', t.peerId].sort().join('::')
-          : null;
       insThread.run(
         t.id,
         t.name,
@@ -668,25 +589,14 @@ function seedFullPlatformEcosystem(db, cryptoCtx) {
         t.roleBadge,
         t.avatarPreset,
         t.isGroup,
-        directKey,
+        null,
         nowIso,
         nowIso
       );
 
-      if (!cryptoCtx.isProd) {
-        const arav = db.prepare("SELECT id FROM users WHERE id = 'usr-demo-arav'").get();
-        if (arav) {
-          // Leave thread-maya & thread-rohan slightly behind latest message so unread counts work realistically!
-          const lastRead =
-            t.id === 'thread-maya' || t.id === 'thread-rohan'
-              ? new Date(Date.now() - 1000 * 60 * 120).toISOString()
-              : nowIso;
-          insPart.run(t.id, 'usr-demo-arav', lastRead, nowIso);
-        }
-        if (t.peerId) {
-          const pRow = db.prepare('SELECT id FROM users WHERE id = ?').get(t.peerId);
-          if (pRow) insPart.run(t.id, t.peerId, nowIso, nowIso);
-        }
+      if (!cryptoCtx.isProd && t.peerId) {
+        const pRow = db.prepare('SELECT id FROM users WHERE id = ?').get(t.peerId);
+        if (pRow) insPart.run(t.id, t.peerId, nowIso, nowIso);
       }
     }
 
@@ -709,36 +619,8 @@ function seedFullPlatformEcosystem(db, cryptoCtx) {
     }
   }
 
-  // 6. Seed Initial Notifications for demo user
+  // 6. Seed Dev Compliance Admin + Communities + Digital & Physical Shop
   if (!cryptoCtx.isProd) {
-    const notifCount = db.prepare('SELECT COUNT(*) as c FROM notifications').get().c;
-    const arav = db.prepare("SELECT id FROM users WHERE id = 'usr-demo-arav'").get();
-    if (notifCount === 0 && arav) {
-      const insN = db.prepare(`
-        INSERT INTO notifications (id, user_id, type, title, detail, target_route, is_read, created_at)
-        VALUES (?, 'usr-demo-arav', ?, ?, ?, ?, ?, ?)
-      `);
-      insN.run(
-        'notif-1',
-        'collab',
-        'Maya Lin tagged you in Solaris Horizon v2.0',
-        'Looking for 2 UI/audio collaborators before Winter Youth Demo Day',
-        'home',
-        0,
-        new Date(Date.now() - 1000 * 60 * 12).toISOString()
-      );
-      insN.run(
-        'notif-2',
-        'opportunity',
-        'Registration Open: Global Teen AI Hackathon',
-        '₹10,00,000 prize pool · Remote teams of 1–4 students',
-        'opportunities',
-        0,
-        new Date(Date.now() - 1000 * 60 * 120).toISOString()
-      );
-    }
-
-    // 7. Seed Dev Compliance Admin + Communities + Demo Toins Ledger + Digital & Physical Shop
     seedCommunitiesToinsAndShopDevData(db, cryptoCtx, nowIso);
   }
 }
@@ -921,11 +803,11 @@ function seedCommunitiesToinsAndShopDevData(db, cryptoCtx, nowIso) {
         id: 'cmsg-ai-2',
         commId: 'comm-ai-devs',
         chanId: 'comm-ai-devs:ch:general',
-        senderId: 'usr-demo-arav',
-        senderName: 'Arav Sharma',
-        senderHandle: '@arav_dev',
-        senderAvatar: 'violet-coder',
-        role: 'admin',
+        senderId: 'peer-kai',
+        senderName: 'Kai Nakamura',
+        senderHandle: '@kai_systems',
+        senderAvatar: 'emerald-scholar',
+        role: 'member',
         content:
           'Just benchmarked quantized ONNX inference inside a WebWorker — 14ms/frame on a school Chromebook! Sharing the minimal setup snippet below:',
         codeLang: '',
@@ -938,11 +820,11 @@ function seedCommunitiesToinsAndShopDevData(db, cryptoCtx, nowIso) {
         id: 'cmsg-ai-3',
         commId: 'comm-ai-devs',
         chanId: 'comm-ai-devs:ch:general',
-        senderId: 'usr-demo-arav',
-        senderName: 'Arav Sharma',
-        senderHandle: '@arav_dev',
-        senderAvatar: 'violet-coder',
-        role: 'admin',
+        senderId: 'peer-kai',
+        senderName: 'Kai Nakamura',
+        senderHandle: '@kai_systems',
+        senderAvatar: 'emerald-scholar',
+        role: 'member',
         content:
           'const session = await ort.InferenceSession.create("./model_int8.onnx", {\n  executionProviders: ["wasm"],\n  graphOptimizationLevel: "all"\n});',
         codeLang: 'typescript',
@@ -961,7 +843,7 @@ function seedCommunitiesToinsAndShopDevData(db, cryptoCtx, nowIso) {
         senderAvatar: 'cyan-creator',
         role: 'moderator',
         replyTo: 'cmsg-ai-3',
-        content: '14ms in WASM is super clean @arav_dev! Can we pipe the tensor output straight into a WebGL texture?',
+        content: '14ms in WASM is super clean @kai_systems! Can we pipe the tensor output straight into a WebGL texture?',
         codeLang: '',
         mentions: ['@arav_dev'],
         pinned: 0,
@@ -1030,97 +912,6 @@ function seedCommunitiesToinsAndShopDevData(db, cryptoCtx, nowIso) {
     db.prepare(
       "INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji, created_at) VALUES ('cmsg-ai-3', 'peer-maya', '🔥', ?), ('cmsg-ai-3', 'peer-zara', '🚀', ?), ('cmsg-ai-a1', 'peer-rohan', '💡', ?)"
     ).run(nowIso, nowIso, nowIso);
-  }
-
-  // 3. Seed Ledger-Backed Toins Wallet for Demo Student (`usr-demo-arav`)
-  const aravExists = db.prepare("SELECT id FROM users WHERE id = 'usr-demo-arav'").get();
-  const aravTxCount = db
-    .prepare("SELECT COUNT(*) as c FROM toins_transactions WHERE user_id = 'usr-demo-arav'")
-    .get().c;
-  if (aravExists && aravTxCount === 0) {
-    const seedLedger = [
-      {
-        id: 'tx-seed-arav-1',
-        cat: 'learning_reward',
-        amt: 20,
-        balAfter: 20,
-        event: 'Completed Course Lesson: Why Spatial Continuity Beats Fade Cuts',
-        ref: 'course-1:m1',
-        rule: 'COMPLETE_SKILL_LESSON',
-        idem: 'seed:arav:course-1:m1',
-        daysAgo: 12,
-      },
-      {
-        id: 'tx-seed-arav-2',
-        cat: 'learning_reward',
-        amt: 20,
-        balAfter: 40,
-        event: 'Completed Course Lesson: Spring Stiffness, Damping & Mass Intuition',
-        ref: 'course-1:m2',
-        rule: 'COMPLETE_SKILL_LESSON',
-        idem: 'seed:arav:course-1:m2',
-        daysAgo: 10,
-      },
-      {
-        id: 'tx-seed-arav-3',
-        cat: 'project_contribution',
-        amt: 25,
-        balAfter: 65,
-        event: 'Published Verified Project: Solaris Terrain Lab',
-        ref: 'proj-1',
-        rule: 'PUBLISH_PROJECT',
-        idem: 'seed:arav:proj-1',
-        daysAgo: 8,
-      },
-      {
-        id: 'tx-seed-arav-4',
-        cat: 'skill_challenge',
-        amt: 100,
-        balAfter: 165,
-        event: 'Completed Approved Hackathon: National Teen AI Buildathon 2026',
-        ref: 'hack-ai-2026',
-        rule: 'COMPLETE_HACKATHON',
-        idem: 'seed:arav:hack-ai-2026',
-        daysAgo: 5,
-      },
-      {
-        id: 'tx-seed-arav-5',
-        cat: 'promotional_reward',
-        amt: 350,
-        balAfter: 515,
-        event: 'Founding TeenStack Student Builder Season Grant',
-        ref: 'campaign-founders-2026',
-        rule: null,
-        idem: 'seed:arav:founders-grant',
-        daysAgo: 2,
-      },
-    ];
-
-    const insTx = db.prepare(`
-      INSERT INTO toins_transactions (
-        id, user_id, tx_type, category, amount, direction, balance_after,
-        source_event, source_ref, status, idempotency_key, audit_json, created_at
-      ) VALUES (?, 'usr-demo-arav', 'CREDIT', ?, ?, 1, ?, ?, ?, 'COMPLETED', ?, '{}', ?)
-    `);
-    const insClaim = db.prepare(`
-      INSERT OR IGNORE INTO reward_claims (id, user_id, rule_code, source_ref, transaction_id, amount_awarded, claimed_at)
-      VALUES (?, 'usr-demo-arav', ?, ?, ?, ?, ?)
-    `);
-
-    for (const row of seedLedger) {
-      const ts = new Date(Date.now() - row.daysAgo * 86_400_000).toISOString();
-      insTx.run(row.id, row.cat, row.amt, row.balAfter, row.event, row.ref, row.idem, ts);
-      if (row.rule) {
-        insClaim.run(`clm-${row.id}`, row.rule, row.ref, row.id, row.amt, ts);
-      }
-    }
-
-    db.prepare(`
-      INSERT INTO toins_wallets (
-        user_id, available_balance, lifetime_earned, lifetime_spent, pending_balance, wallet_status, streak_days, last_streak_date, updated_at
-      ) VALUES ('usr-demo-arav', 515, 515, 0, 0, 'ELIGIBLE', 4, ?, ?)
-      ON CONFLICT(user_id) DO NOTHING
-    `).run(nowIso.slice(0, 10), nowIso);
   }
 
   // 4. Seed Digital & Physical Shop Catalog (Development Only)

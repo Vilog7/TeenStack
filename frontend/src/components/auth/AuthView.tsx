@@ -7,7 +7,6 @@ import {
   ArrowRight,
   CheckCircle2,
   AlertCircle,
-  Sparkles,
   Loader2,
   KeyRound,
   ShieldCheck,
@@ -55,12 +54,6 @@ export function AuthView({
   const [passwordFocused, setPasswordFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-
-  const fillDemoAccount = () => {
-    setErrorMsg('');
-    setIdentifier('arav@teenstack.edu');
-    setLoginPassword('TeenStack@2026');
-  };
 
   const handleLoginSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -212,30 +205,19 @@ export function AuthView({
                   transition={SPRINGS.morph}
                   className="space-y-4 sm:space-y-5"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#27D9D0] sm:text-[11px]">
-                        Student Portal
-                      </span>
-                      <h1
-                        id="login-form-heading"
-                        className="mt-0.5 font-heading text-xl font-bold text-white sm:text-3xl"
-                      >
-                        Log in to TeenStack
-                      </h1>
-                      <p className="mt-0.5 text-xs text-[#A5A9BC] sm:text-sm">
-                        Enter your student email or username to open your workspace.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={fillDemoAccount}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#27D9D0]/35 bg-[#27D9D0]/10 px-3 py-1.5 text-xs font-medium text-[#27D9D0] hover:bg-[#27D9D0]/20"
+                  <div>
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#27D9D0] sm:text-[11px]">
+                      Student Portal
+                    </span>
+                    <h1
+                      id="login-form-heading"
+                      className="mt-0.5 font-heading text-xl font-bold text-white sm:text-3xl"
                     >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Demo Student
-                    </button>
+                      Log in to TeenStack
+                    </h1>
+                    <p className="mt-0.5 text-xs text-[#A5A9BC] sm:text-sm">
+                      Enter your student email or username to open your workspace.
+                    </p>
                   </div>
 
                   {errorMsg && (
@@ -332,7 +314,7 @@ export function AuthView({
                           enterKeyHint="next"
                           value={identifier}
                           onChange={(e) => setIdentifier(e.target.value)}
-                          placeholder="arav@teenstack.edu or arav_dev"
+                          placeholder="student@school.edu.in or username"
                           className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] px-4 py-2.5 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#743BFF] sm:text-sm"
                         />
                         <div className="ts-field-error mt-1.5 items-center gap-1.5 text-xs text-rose-400">
