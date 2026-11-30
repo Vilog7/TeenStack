@@ -31,6 +31,7 @@ import {
   INITIAL_NOTIFICATIONS,
 } from '../data/catalog';
 import { ecosystemFallback } from './ecosystemFallback';
+import { verifyStudentEmailDeliverability } from './emailValidation';
 
 const TOKEN_KEY = 'teenstack_auth_token';
 const PARENT_SESSION_KEY = 'teenstack_parent_portal_token';
@@ -435,6 +436,10 @@ export const api = {
       return res;
     } catch (err: any) {
       if (err?.isApiError) throw err;
+      const emailCheck = await verifyStudentEmailDeliverability(payload.email);
+      if (!emailCheck.valid) {
+        throw new Error(emailCheck.error || 'Please enter a valid, active email address.');
+      }
       if (payload.password.length < 8) {
         throw new Error('Password must be at least 8 characters long.');
       }

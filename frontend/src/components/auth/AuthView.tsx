@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, useRef, type FormEvent } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Eye,
@@ -14,6 +14,10 @@ import {
 import { StudentCharactersPanel } from './StudentCharactersPanel';
 import { SPRINGS } from '../../lib/tokens';
 import { api } from '../../lib/api';
+import {
+  validateStudentEmailSync,
+  verifyStudentEmailDeliverability,
+} from '../../lib/emailValidation';
 import type { UserAccount, UserInteraction } from '../../types';
 
 interface AuthViewProps {
@@ -58,6 +62,78 @@ export function AuthView({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  // Email authenticity & MX deliverability check state (post-interaction on blur & submit)
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const emailCheckSeqRef = useRef(0);
+  const [emailEdited, setEmailEdited] = useState(false);
+  const [emailCheckStatus, setEmailCheckStatus] = useState<
+    'idle' | 'checking' | 'valid' | 'invalid'
+  >('idle');
+  const [emailError, setEmailError] = useState('');
+  const [emailSuggestion, setEmailSuggestion] = useState('');
+  const [politeAnnouncement, setPoliteAnnouncement] = useState('');
+
+  const announceEmailIssuePolitely = (msg: string) => {
+    setPoliteAnnouncement('');
+    window.setTimeout(() => {
+      setPoliteAnnouncement(`Email Address: Error: ${msg}`);
+    }, 500);
+  };
+
+  const runFullEmailValidation = async (
+    candidateEmail: string,
+    announceOnError = false
+  ): Promise<boolean> => {
+    const syncRes = validateStudentEmailSync(candidateEmail);
+    if (!syncRes.valid) {
+      const msg = syncRes.error || 'Please enter a valid email address.';
+      emailInputRef.current?.setCustomValidity(msg);
+      setEmailCheckStatus('invalid');
+      setEmailError(msg);
+      setEmailSuggestion(syncRes.suggestion || '');
+      if (announceOnError) announceEmailIssuePolitely(msg);
+      return false;
+    }
+
+    emailInputRef.current?.setCustomValidity('');
+    setEmailCheckStatus('checking');
+    setEmailError('');
+    setEmailSuggestion('');
+
+    const seq = ++emailCheckSeqRef.current;
+    const asyncRes = await verifyStudentEmailDeliverability(candidateEmail);
+    if (seq !== emailCheckSeqRef.current) {
+      return asyncRes.valid;
+    }
+
+    if (!asyncRes.valid) {
+      const msg = asyncRes.error || 'Please enter a real, active email address.';
+      emailInputRef.current?.setCustomValidity(msg);
+      setEmailCheckStatus('invalid');
+      setEmailError(msg);
+      setEmailSuggestion(asyncRes.suggestion || '');
+      if (announceOnError) announceEmailIssuePolitely(msg);
+      return false;
+    }
+
+    emailInputRef.current?.setCustomValidity('');
+    setEmailCheckStatus('valid');
+    setEmailError('');
+    setEmailSuggestion('');
+    setPoliteAnnouncement('');
+    return true;
+  };
+
+  const handleApplyEmailSuggestion = (suggested: string) => {
+    setEmail(suggested);
+    setEmailEdited(true);
+    emailInputRef.current?.setCustomValidity('');
+    setEmailSuggestion('');
+    setEmailError('');
+    void runFullEmailValidation(suggested, false);
+    emailInputRef.current?.focus();
+  };
+
   const handleLoginSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -74,6 +150,13 @@ export function AuthView({
   const handleSignupSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+
+    const isEmailValid = await runFullEmailValidation(email, false);
+    if (!isEmailValid) {
+      emailInputRef.current?.focus();
+      return;
+    }
+
     const cleanUsername = username.trim().replace(/^@+/, '').toLowerCase();
     if (!/^[a-z0-9_.]{3,24}$/.test(cleanUsername)) {
       setErrorMsg(
@@ -160,6 +243,11 @@ export function AuthView({
                   onClick={() => {
                     setErrorMsg('');
                     setShowForgotSheet(false);
+                    emailCheckSeqRef.current++;
+                    emailInputRef.current?.setCustomValidity('');
+                    setEmailCheckStatus('idle');
+                    setEmailError('');
+                    setEmailSuggestion('');
                     onSwitchMode(tab);
                   }}
                   className={`relative z-10 min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors sm:px-4 sm:text-sm ${
@@ -516,25 +604,117 @@ export function AuthView({
                         <label htmlFor="signup-email" className="mb-1 block text-xs font-medium text-white">
                           Email Address
                         </label>
-                        <input
-                          id="signup-email"
-                          name="email"
-                          type="email"
-                          required
-                          spellCheck={false}
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                          autoComplete="email"
-                          enterKeyHint="next"
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="student@school.edu.in"
-                          className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] px-3.5 py-2 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#743BFF] sm:text-sm"
-                        />
-                        <div className="ts-field-error mt-1 items-center gap-1.5 text-xs text-rose-400">
-                          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>Enter a valid email address (e.g. name@example.com).</span>
+                        <div className="relative">
+                          <input
+                            ref={emailInputRef}
+                            id="signup-email"
+                            name="email"
+                            type="email"
+                            required
+                            spellCheck={false}
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            autoComplete="email"
+                            enterKeyHint="next"
+                            value={email}
+                            aria-invalid={emailCheckStatus === 'invalid' ? 'true' : 'false'}
+                            aria-describedby={
+                              emailCheckStatus === 'invalid' ? 'signup-email-error' : undefined
+                            }
+                            data-email-verified={emailCheckStatus === 'valid' ? 'true' : undefined}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setEmail(nextVal);
+                              setEmailEdited(true);
+                              emailCheckSeqRef.current++;
+                              emailInputRef.current?.setCustomValidity('');
+                              if (emailCheckStatus === 'invalid') {
+                                const sync = validateStudentEmailSync(nextVal);
+                                if (sync.valid) {
+                                  setEmailCheckStatus('idle');
+                                  setEmailError('');
+                                  setEmailSuggestion('');
+                                  setPoliteAnnouncement('');
+                                }
+                              } else if (emailCheckStatus !== 'idle') {
+                                setEmailCheckStatus('idle');
+                              }
+                            }}
+                            onBlur={() => {
+                              if (!emailEdited && !email.trim()) return;
+                              if (!email.trim()) {
+                                const msg = 'Please enter your email address.';
+                                emailInputRef.current?.setCustomValidity(msg);
+                                setEmailCheckStatus('invalid');
+                                setEmailError(msg);
+                                setEmailSuggestion('');
+                                announceEmailIssuePolitely(msg);
+                                return;
+                              }
+                              void runFullEmailValidation(email, true);
+                            }}
+                            onInvalid={() => {
+                              const sync = validateStudentEmailSync(email);
+                              const msg = sync.error || 'Please enter a valid email address.';
+                              setEmailCheckStatus('invalid');
+                              setEmailError(msg);
+                              setEmailSuggestion(sync.suggestion || '');
+                            }}
+                            placeholder="student@school.edu.in"
+                            className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] py-2 pr-10 pl-3.5 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#743BFF] sm:text-sm"
+                          />
+                          {emailCheckStatus === 'checking' && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[#258BFF]"
+                            >
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            </span>
+                          )}
+                          {emailCheckStatus === 'valid' && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[#27D9D0]"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </span>
+                          )}
+                          {emailCheckStatus === 'invalid' && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-rose-400"
+                            >
+                              <AlertCircle className="h-4 w-4" />
+                            </span>
+                          )}
                         </div>
+                        {emailCheckStatus === 'checking' && (
+                          <div className="mt-1 text-[11px] text-[#258BFF]">
+                            Checking whether this email domain can receive mail...
+                          </div>
+                        )}
+                        {emailCheckStatus === 'invalid' && emailError && (
+                          <div
+                            id="signup-email-error"
+                            className="mt-1 space-y-1.5 text-xs text-rose-400"
+                          >
+                            <div className="flex items-start gap-1.5">
+                              <span role="img" aria-label="Error" className="mt-0.5 shrink-0">
+                                <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                              </span>
+                              <span>{emailError}</span>
+                            </div>
+                            {emailSuggestion && (
+                              <button
+                                type="button"
+                                onClick={() => handleApplyEmailSuggestion(emailSuggestion)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#27D9D0]/45 bg-[#27D9D0]/12 px-2.5 py-1 text-[11px] font-semibold text-[#27D9D0] hover:bg-[#27D9D0]/22"
+                              >
+                                <span>Did you mean {emailSuggestion}?</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div>
@@ -752,6 +932,9 @@ export function AuthView({
           </motion.div>
         </motion.div>
       </main>
+      <div aria-live="polite" className="ts-visually-hidden">
+        {politeAnnouncement}
+      </div>
     </div>
   );
 }

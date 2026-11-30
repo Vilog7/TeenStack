@@ -9,6 +9,7 @@ import {
   redactSensitiveFields,
 } from './security.mjs';
 import { INTERNAL_VERIFICATION_STATES } from './signzy_age_verification.mjs';
+import { validateStudentEmailFormat } from './email_validator.mjs';
 
 export const CURRENT_CONSENT_VERSION = 'DPDP-TEENSTACK-CONSENT-v2026.1';
 const AGE_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -250,9 +251,12 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
       err.status = 400;
       throw err;
     }
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      const err = new Error('Please enter a valid email address.');
+    const emailCheck = validateStudentEmailFormat(cleanEmail);
+    if (!emailCheck.valid) {
+      const err = new Error(emailCheck.error);
       err.status = 400;
+      err.code = emailCheck.code;
+      err.suggestion = emailCheck.suggestion;
       throw err;
     }
     if (!cleanMobile || cleanMobile.length < 10 || cleanMobile.length > 15) {

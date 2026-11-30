@@ -18,6 +18,7 @@ import {
   createVerificationEngine,
   CURRENT_CONSENT_VERSION,
 } from './verification_engine.mjs';
+import { validateStudentEmail } from './email_validator.mjs';
 import { createBackendCompletionServices } from './backend_services.mjs';
 import { createPlatformDomainServices } from './platform_domains.mjs';
 import { createToinsEconomyService } from './toins_service.mjs';
@@ -446,6 +447,16 @@ export function createTeenStackServer({
         return sendJson(res, 200, { authenticated: true, user: auth.user, interactions });
       }
 
+      if (pathname === '/api/auth/check-email' && method === 'GET') {
+        if (!checkRateLimit(req, res, 'check_email', 30, 60_000)) return;
+        const rawEmail = urlObj.searchParams.get('email') || '';
+        const forceDns = urlObj.searchParams.get('checkDns') === '1';
+        const result = await validateStudentEmail(rawEmail, {
+          skipDnsLookup: isTestEnv && !forceDns,
+        });
+        return sendJson(res, 200, result);
+      }
+
       if (pathname === '/api/auth/signup' && method === 'POST') {
         if (!checkRateLimit(req, res, 'signup', 10, 60_000)) return;
         const body = await readJsonBody(req);
@@ -460,6 +471,17 @@ export function createTeenStackServer({
           password,
           marketingOptIn,
         } = body;
+
+        const emailValidation = await validateStudentEmail(email, {
+          skipDnsLookup: isTestEnv && !body.enforceDnsCheck,
+        });
+        if (!emailValidation.valid) {
+          return sendJson(res, 400, {
+            error: emailValidation.error,
+            code: emailValidation.code,
+            suggestion: emailValidation.suggestion,
+          });
+        }
 
         const userRow = engine.registerPendingStudent({
           fullName,

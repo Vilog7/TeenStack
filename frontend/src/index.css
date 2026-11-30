@@ -51,7 +51,7 @@
 }
 
 /* Validate input only after user interaction (modern-web-guidance: validate-input-after-interaction) */
-.ts-input:is(:user-invalid, .user-invalid-fallback) {
+.ts-input:is(:user-invalid, .user-invalid-fallback, [aria-invalid="true"]) {
   border-color: #f43f5e !important;
   background-color: rgba(244, 63, 94, 0.07) !important;
 }
@@ -64,8 +64,21 @@
   display: flex;
 }
 
-.ts-input:is(:user-valid, .user-valid-fallback):not(:placeholder-shown) {
+.ts-input:is(:user-valid, .user-valid-fallback, [data-email-verified="true"]):not(:placeholder-shown):not([aria-invalid="true"]) {
   border-color: rgba(39, 217, 208, 0.48);
+}
+
+/* Hides content visually while keeping it in the accessibility tree (modern-web-guidance: forms) */
+.ts-visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
 }
 
 /* Accessible custom checkbox with CSS mask & forced-colors support (modern-web-guidance: checkbox) */
