@@ -294,7 +294,7 @@ export function ParentPortalView({
               <form onSubmit={handleManualTokenExchange} className="space-y-3">
                 <div>
                   <label htmlFor="invite-token-input" className="mb-1 block text-xs font-medium text-white">
-                    Single-Use Parent Invite Token or URL <span aria-hidden="true">*</span>
+                    Single-Use Parent Invite Token or URL
                   </label>
                   <input
                     id="invite-token-input"
@@ -331,7 +331,7 @@ export function ParentPortalView({
               <form onSubmit={handleWithdrawConsent} className="space-y-3">
                 <div>
                   <label htmlFor="withdraw-token-input" className="mb-1 block text-xs font-medium text-white">
-                    Consent Withdrawal Token <span aria-hidden="true">*</span>
+                    Consent Withdrawal Token
                   </label>
                   <input
                     id="withdraw-token-input"
@@ -467,7 +467,7 @@ export function ParentPortalView({
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label htmlFor="pv-name" className="mb-1 block text-xs font-medium text-white">
-                        Parent / Legal Guardian Full Name <span aria-hidden="true">*</span>
+                        Parent / Legal Guardian Full Name
                       </label>
                       <input
                         id="pv-name"
@@ -484,7 +484,7 @@ export function ParentPortalView({
 
                     <div>
                       <label htmlFor="pv-mobile" className="mb-1 block text-xs font-medium text-white">
-                        Parent&apos;s Own Mobile Number <span aria-hidden="true">*</span>
+                        Parent&apos;s Own Mobile Number
                       </label>
                       <input
                         id="pv-mobile"
@@ -502,7 +502,7 @@ export function ParentPortalView({
 
                   <div>
                     <label htmlFor="pv-email" className="mb-1 block text-xs font-medium text-white">
-                      Parent&apos;s Own Email Address <span aria-hidden="true">*</span>
+                      Parent&apos;s Own Email Address
                     </label>
                     <input
                       id="pv-email"
@@ -523,7 +523,7 @@ export function ParentPortalView({
                   {/* 3 Mutually Exclusive Options -> Visible Radio Group inside <fieldset>/<legend> (modern-web-guidance: forms) */}
                   <fieldset className="space-y-2 rounded-2xl border border-white/12 bg-[#080910]/70 p-3.5">
                     <legend className="px-1 text-xs font-semibold text-white">
-                      Relationship to Student <span aria-hidden="true">*</span>
+                      Relationship to Student
                     </legend>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       {(

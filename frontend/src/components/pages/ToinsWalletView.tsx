@@ -623,7 +623,7 @@ export function ToinsWalletView({ user, onUpdateUser, onNavigate }: ToinsWalletV
       >
         <form onSubmit={handleChallengeSubmit} className="space-y-3.5 text-xs">
           <label className="block space-y-1.5">
-            <span className="font-semibold text-white">Your Engineering Note or Solution (min 25 chars) *</span>
+            <span className="font-semibold text-white">Your Engineering Note or Solution (min 25 chars)</span>
             <textarea
               required
               minLength={25}

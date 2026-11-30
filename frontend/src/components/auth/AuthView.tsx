@@ -318,7 +318,7 @@ export function AuthView({
                     >
                       <div>
                         <label htmlFor="login-identifier" className="mb-1.5 block text-xs font-medium text-white">
-                          Username or Email <span aria-hidden="true">*</span>
+                          Username or Email
                         </label>
                         <input
                           id="login-identifier"
@@ -344,7 +344,7 @@ export function AuthView({
                       <div>
                         <div className="mb-1.5 flex items-center justify-between">
                           <label htmlFor="login-password" className="text-xs font-medium text-white">
-                            Password <span aria-hidden="true">*</span>
+                            Password
                           </label>
                           <button
                             type="button"
@@ -520,7 +520,7 @@ export function AuthView({
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label htmlFor="signup-email" className="mb-1 block text-xs font-medium text-white">
-                          Email Address <span aria-hidden="true">*</span>
+                          Email Address
                         </label>
                         <input
                           id="signup-email"
@@ -545,7 +545,7 @@ export function AuthView({
 
                       <div>
                         <label htmlFor="signup-mobile" className="mb-1 block text-xs font-medium text-white">
-                          Student Mobile Number <span aria-hidden="true">*</span>
+                          Student Mobile Number
                         </label>
                         <input
                           id="signup-mobile"
@@ -570,7 +570,7 @@ export function AuthView({
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label htmlFor="signup-username" className="mb-1 block text-xs font-medium text-white">
-                          Username <span aria-hidden="true">*</span>
+                          Username
                         </label>
                         <div className="relative">
                           <span
@@ -606,7 +606,7 @@ export function AuthView({
 
                       <div>
                         <label htmlFor="signup-password" className="mb-1 block text-xs font-medium text-white">
-                          Password <span aria-hidden="true">*</span>
+                          Password
                         </label>
                         <div className="relative">
                           <input

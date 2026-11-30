@@ -1635,7 +1635,7 @@ export function CommunitiesView({
         <form onSubmit={handleCreateServer} className="space-y-3.5 text-xs">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1">
-              <span className="font-semibold text-white">Community Name *</span>
+              <span className="font-semibold text-white">Community Name</span>
               <input
                 required
                 minLength={3}
@@ -1693,7 +1693,7 @@ export function CommunitiesView({
           </div>
 
           <label className="block space-y-1">
-            <span className="font-semibold text-white">Description *</span>
+            <span className="font-semibold text-white">Description</span>
             <textarea
               required
               rows={2}
@@ -1751,7 +1751,7 @@ export function CommunitiesView({
       >
         <form onSubmit={handleCreateChannel} className="space-y-3.5 text-xs">
           <label className="block space-y-1">
-            <span className="font-semibold text-white">Channel Name *</span>
+            <span className="font-semibold text-white">Channel Name</span>
             <input
               required
               minLength={2}

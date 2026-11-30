@@ -471,7 +471,7 @@ export function AdminDashboardView({ user }: AdminDashboardViewProps) {
               </div>
 
               <label className="block space-y-1">
-                <span className="text-[#A5A9BC]">Audit Reason *</span>
+                <span className="text-[#A5A9BC]">Audit Reason</span>
                 <input
                   required
                   value={adjReason}
@@ -623,7 +623,7 @@ export function AdminDashboardView({ user }: AdminDashboardViewProps) {
           </label>
 
           <label className="block space-y-1">
-            <span className="text-white">Product Name *</span>
+            <span className="text-white">Product Name</span>
             <input
               required
               value={prodName}
@@ -633,7 +633,7 @@ export function AdminDashboardView({ user }: AdminDashboardViewProps) {
           </label>
 
           <label className="block space-y-1">
-            <span className="text-white">Description *</span>
+            <span className="text-white">Description</span>
             <textarea
               required
               rows={2}

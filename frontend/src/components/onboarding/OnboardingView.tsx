@@ -413,7 +413,7 @@ export function OnboardingView({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-semibold text-white sm:text-sm">
-                      1. Subject Interested In <span className="text-[#27D9D0]">*</span>
+                      1. Subject Interested In
                     </label>
                     <span className="text-[11px] text-[#A5A9BC]">
                       {subjects.length} selected
@@ -483,8 +483,7 @@ export function OnboardingView({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-semibold text-white sm:text-sm">
-                      2. Your Skills <span className="text-[#A5A9BC] font-normal">(Max 10)</span>{' '}
-                      <span className="text-[#27D9D0]">*</span>
+                      2. Your Skills <span className="text-[#A5A9BC] font-normal">(Max 10)</span>
                     </label>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
@@ -573,7 +572,7 @@ export function OnboardingView({
                       htmlFor="setup-exp-years"
                       className="mb-1.5 block text-xs font-semibold text-white sm:text-sm"
                     >
-                      3. Experience Years in Skill <span className="text-[#27D9D0]">*</span>
+                      3. Experience Years in Skill
                     </label>
                     <input
                       id="setup-exp-years"
@@ -595,7 +594,7 @@ export function OnboardingView({
                       htmlFor="setup-rate"
                       className="mb-1.5 block text-xs font-semibold text-white sm:text-sm"
                     >
-                      4. Rate Per Project <span className="text-[#27D9D0]">*</span>
+                      4. Rate Per Project
                     </label>
                     <input
                       id="setup-rate"
@@ -729,7 +728,7 @@ export function OnboardingView({
                     htmlFor="setup-profile-bio"
                     className="mb-1.5 block text-xs font-semibold text-white sm:text-sm"
                   >
-                    2. Bio <span className="text-[#27D9D0]">*</span>
+                    2. Bio
                   </label>
                   <textarea
                     id="setup-profile-bio"
@@ -748,7 +747,7 @@ export function OnboardingView({
                     htmlFor="setup-portfolio-url"
                     className="mb-1.5 block text-xs font-semibold text-white sm:text-sm"
                   >
-                    3. Portfolio Link <span className="text-[#27D9D0]">*</span>
+                    3. Portfolio Link
                   </label>
                   <div className="relative">
                     <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#258BFF]" />
@@ -769,7 +768,7 @@ export function OnboardingView({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <span className="text-xs font-semibold text-white sm:text-sm">
-                        4. Your TeenStack Skill Tag <span className="text-[#27D9D0]">*</span>
+                        4. Your TeenStack Skill Tag
                       </span>
                       <p className="mt-0.5 text-xs text-[#A5A9BC]">
                         Generated from {skills.slice(0, 3).join(', ') || 'your skills'} ({parsedYears} yr{parsedYears === 1 ? '' : 's'} exp)

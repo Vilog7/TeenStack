@@ -881,7 +881,7 @@ export function ShopView({ user, onUpdateUser, onNavigate }: ShopViewProps) {
             {isMinor && (
               <label className="block space-y-1">
                 <span className="font-semibold text-white">
-                  Parent / Guardian Email (Required for Under-18 Order Approval) *
+                  Parent / Guardian Email (Required for Under-18 Order Approval)
                 </span>
                 <input
                   type="email"
@@ -895,7 +895,7 @@ export function ShopView({ user, onUpdateUser, onNavigate }: ShopViewProps) {
             )}
 
             <label className="block space-y-1">
-              <span className="font-semibold text-white">Delivery Address (Encrypted at Rest) *</span>
+              <span className="font-semibold text-white">Delivery Address (Encrypted at Rest)</span>
               <textarea
                 required
                 minLength={10}

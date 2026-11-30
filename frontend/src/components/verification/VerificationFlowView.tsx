@@ -695,7 +695,7 @@ export function VerificationFlowView({
                   <form onSubmit={handleSendParentInvite} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label htmlFor="parent-invite-email" className="mb-1 block text-xs font-medium text-white">
-                        Parent / Guardian Email <span aria-hidden="true">*</span>
+                        Parent / Guardian Email
                       </label>
                       <input
                         id="parent-invite-email"
@@ -714,7 +714,7 @@ export function VerificationFlowView({
 
                     <div>
                       <label htmlFor="parent-invite-mobile" className="mb-1 block text-xs font-medium text-white">
-                        Parent / Guardian Mobile <span aria-hidden="true">*</span>
+                        Parent / Guardian Mobile
                       </label>
                       <input
                         id="parent-invite-mobile"
