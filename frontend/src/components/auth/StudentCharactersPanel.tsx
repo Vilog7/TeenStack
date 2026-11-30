@@ -7,7 +7,7 @@ import {
   useTransform,
   type MotionValue,
 } from 'motion/react';
-import { ShieldCheck, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { SPRINGS } from '../../lib/tokens';
 
 interface StudentCharactersPanelProps {
@@ -451,10 +451,6 @@ export function StudentCharactersPanel({
         <span className="inline-flex items-center gap-1.5 rounded-full border border-[#743BFF]/40 bg-[#743BFF]/15 px-2.5 py-0.5 text-[11px] font-medium text-white sm:px-3 sm:py-1 sm:text-xs">
           <Sparkles className="h-3 w-3 text-[#27D9D0] sm:h-3.5 sm:w-3.5" />
           {mode === 'login' ? 'Welcome Back, Builder' : 'Join 14,000+ Teen Creators'}
-        </span>
-        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#27D9D0] sm:text-[11px]">
-          <ShieldCheck className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-          <span className="hidden xs:inline sm:inline">Teen-Safe</span> Verified
         </span>
       </motion.div>
 

@@ -473,9 +473,6 @@ export function AuthView({
                     >
                       Create Temporary Registration
                     </h1>
-                    <p className="mt-0.5 text-xs text-[#A5A9BC]">
-                      Accounts start in <span className="font-semibold text-white">PENDING_VERIFICATION</span>. Features unlock only after verified age check (and parental consent for ages 13–17).
-                    </p>
                   </div>
 
                   {errorMsg && (
@@ -499,7 +496,7 @@ export function AuthView({
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label htmlFor="signup-name" className="mb-1 block text-xs font-medium text-white">
-                          Full Name (as on Govt ID) <span aria-hidden="true">*</span>
+                          Full Name
                         </label>
                         <input
                           id="signup-name"
@@ -522,8 +519,7 @@ export function AuthView({
 
                       <div>
                         <label htmlFor="signup-dob" className="mb-1 block text-xs font-medium text-white">
-                          Date of Birth <span className="text-[#A5A9BC]">(Declaration)</span>{' '}
-                          <span aria-hidden="true">*</span>
+                          Date of Birth
                         </label>
                         <input
                           id="signup-dob"
@@ -531,14 +527,10 @@ export function AuthView({
                           type="date"
                           required
                           autoComplete="bday"
-                          aria-describedby="dob-declaration-note"
                           value={declaredDob}
                           onChange={(e) => setDeclaredDob(e.target.value)}
                           className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] px-3 py-2 text-base text-white focus:border-[#743BFF] sm:text-sm"
                         />
-                        <span id="dob-declaration-note" className="mt-1 block text-[11px] text-[#A5A9BC]">
-                          Declaration only — verified via Signzy in the next step.
-                        </span>
                       </div>
                     </div>
 
@@ -597,9 +589,6 @@ export function AuthView({
                         <label htmlFor="signup-username" className="mb-1 block text-xs font-medium text-white">
                           Username <span aria-hidden="true">*</span>
                         </label>
-                        <span id="signup-user-hint" className="mb-1 block text-[11px] text-[#A5A9BC]">
-                          3–24 lowercase letters, digits, _ or .
-                        </span>
                         <div className="relative">
                           <span
                             aria-hidden="true"
@@ -620,7 +609,6 @@ export function AuthView({
                             autoCorrect="off"
                             autoComplete="username"
                             enterKeyHint="next"
-                            aria-describedby="signup-user-hint"
                             value={username}
                             onChange={(e) =>
                               setUsername(
@@ -637,9 +625,6 @@ export function AuthView({
                         <label htmlFor="signup-password" className="mb-1 block text-xs font-medium text-white">
                           Password <span aria-hidden="true">*</span>
                         </label>
-                        <span id="signup-password-hint" className="mb-1 block text-[11px] text-[#A5A9BC]">
-                          Min 8 characters · Paste supported
-                        </span>
                         <div className="relative">
                           <input
                             id="signup-password"
@@ -649,7 +634,6 @@ export function AuthView({
                             minLength={8}
                             autoComplete="new-password"
                             enterKeyHint="done"
-                            aria-describedby="signup-password-hint"
                             value={signupPassword}
                             onFocus={() => setPasswordFocused(true)}
                             onBlur={() => setPasswordFocused(false)}
@@ -669,10 +653,6 @@ export function AuthView({
                           </button>
                         </div>
                       </div>
-                    </div>
-
-                    <div className="rounded-xl border border-white/10 bg-[#080910]/80 p-3 text-[11px] leading-relaxed text-[#A5A9BC]">
-                      <strong className="text-white">DPDP Data Minimization Notice:</strong> We collect only the fields above to initiate identity-backed age verification. Aadhaar numbers, biometrics, and raw ID scans are never stored by TeenStack.
                     </div>
 
                     <motion.button
