@@ -7,11 +7,10 @@ import {
   useTransform,
   type MotionValue,
 } from 'motion/react';
-import { Sparkles } from 'lucide-react';
 import { SPRINGS } from '../../lib/tokens';
 
 interface StudentCharactersPanelProps {
-  mode: 'login' | 'signup';
+  mode?: 'login' | 'signup';
   passwordFocused?: boolean;
   passwordVisible?: boolean;
 }
@@ -389,7 +388,6 @@ function Creature({
  * - Click / tap / Enter on a character -> it hops, smiles, says hi, and the others glance at it.
  */
 export function StudentCharactersPanel({
-  mode,
   passwordFocused = false,
   passwordVisible = false,
 }: StudentCharactersPanelProps) {
@@ -447,13 +445,6 @@ export function StudentCharactersPanel({
           'radial-gradient(circle at 50% 45%, rgba(116, 59, 255, 0.26) 0%, rgba(37, 139, 255, 0.12) 45%, rgba(11, 14, 31, 0.98) 85%)',
       }}
     >
-      <motion.div layout="position" className="relative z-10 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#743BFF]/40 bg-[#743BFF]/15 px-2.5 py-0.5 text-[11px] font-medium text-white sm:px-3 sm:py-1 sm:text-xs">
-          <Sparkles className="h-3 w-3 text-[#27D9D0] sm:h-3.5 sm:w-3.5" />
-          {mode === 'login' ? 'Welcome Back, Builder' : 'Join 14,000+ Teen Creators'}
-        </span>
-      </motion.div>
-
       <div className="relative z-10 flex flex-1 items-center justify-center py-1 sm:py-4">
         <svg
           viewBox="30 30 300 205"
@@ -481,15 +472,6 @@ export function StudentCharactersPanel({
           </defs>
 
           <ellipse cx="180" cy="150" rx="122" ry="74" fill="#743BFF" fillOpacity="0.12" />
-
-          {/* Floating skill chips */}
-          <rect x="44" y="42" width="34" height="24" rx="8" fill="#111426" stroke="#743BFF" strokeOpacity="0.6" />
-          <text x="61" y="58" textAnchor="middle" fill="#27D9D0" fontSize="10" fontFamily="monospace">
-            &lt;/&gt;
-          </text>
-          <rect x="278" y="48" width="38" height="24" rx="8" fill="#111426" stroke="#258BFF" strokeOpacity="0.6" />
-          <circle cx="291" cy="60" r="3.5" fill="#27D9D0" />
-          <line x1="298" y1="60" x2="309" y2="60" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
 
           {CREATURES.map((spec) => (
             <Creature

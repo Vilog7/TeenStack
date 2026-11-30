@@ -33,7 +33,6 @@ export function AuthView({
   mode,
   onSwitchMode,
   onBackToLanding,
-  onOpenParentPortal,
   onAuthenticated,
 }: AuthViewProps) {
   // Login state
@@ -139,15 +138,6 @@ export function AuthView({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenParentPortal}
-            className="hidden items-center gap-1.5 rounded-xl border border-white/12 bg-[#111426]/80 px-3 py-1.5 text-xs font-medium text-[#A5A9BC] hover:border-[#27D9D0]/40 hover:text-white sm:inline-flex"
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-[#27D9D0]" />
-            <span>Parent Consent Portal</span>
-          </button>
-
           {/* Morphing Segmented Switcher (Login <-> Sign Up) */}
           <div
             role="tablist"
@@ -443,13 +433,6 @@ export function AuthView({
                         Register Student Account →
                       </button>
                     </span>
-                    <button
-                      type="button"
-                      onClick={onOpenParentPortal}
-                      className="font-medium text-[#258BFF] hover:underline sm:hidden"
-                    >
-                      Parent Portal
-                    </button>
                   </div>
                 </motion.div>
               ) : (
