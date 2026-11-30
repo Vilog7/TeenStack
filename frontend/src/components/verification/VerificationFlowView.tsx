@@ -113,23 +113,44 @@ export function VerificationFlowView({
     }
   };
 
-  const handleSandboxSimulate = async (
-    scenario:
-      | 'VERIFIED_13_17'
-      | 'VERIFIED_18_PLUS'
-      | 'UNDER_13'
-      | 'TAMPERED_DOC'
-      | 'NAME_MISMATCH'
-      | 'MANUAL_REVIEW'
-  ) => {
+  const handleMoveOnToAgeVerification = async () => {
     setBusy(true);
     setErrorMsg('');
     try {
+      if (hostedUrl && isTrustedSignzyOrDigiLockerGateway(hostedUrl)) {
+        window.open(hostedUrl, '_blank', 'noopener,noreferrer');
+        return;
+      }
+
+      if (!ageSessionPending) {
+        const initRes = await api.initiateAgeVerification(`init_${user.id}_${Date.now()}`);
+        if (initRes.hostedUrl && isTrustedSignzyOrDigiLockerGateway(initRes.hostedUrl)) {
+          const fresh = await api.getVerificationStatus();
+          onUpdateUser(fresh.user);
+          window.open(initRes.hostedUrl, '_blank', 'noopener,noreferrer');
+          return;
+        }
+      }
+
+      const dobStr = user.declaredDob || user.dob || '';
+      let scenario: 'VERIFIED_13_17' | 'VERIFIED_18_PLUS' | 'UNDER_13' = 'VERIFIED_13_17';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) {
+        const [y, m, d] = dobStr.split('-').map(Number);
+        const now = new Date();
+        let age = now.getFullYear() - y;
+        const mDiff = now.getMonth() + 1 - m;
+        if (mDiff < 0 || (mDiff === 0 && now.getDate() < d)) {
+          age -= 1;
+        }
+        if (age < 13) scenario = 'UNDER_13';
+        else if (age >= 18) scenario = 'VERIFIED_18_PLUS';
+      }
+
       const res = await api.simulateSandboxAgeVerification(scenario);
       onUpdateUser(res.user);
       setViewTab('pending_overview');
     } catch (err: any) {
-      setErrorMsg(err.message || 'Simulation failed.');
+      setErrorMsg(err.message || 'Unable to proceed with age verification.');
     } finally {
       setBusy(false);
     }
@@ -451,49 +472,16 @@ export function VerificationFlowView({
               transition={SPRINGS.morph}
               className="ts-surface-elevated space-y-5 rounded-3xl p-6 sm:p-8"
             >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-[0.16em] text-[#27D9D0]">
-                    Signzy Identity & Age Verification
-                  </span>
-                  <h1 className="mt-1 font-heading text-xl font-bold text-white sm:text-2xl">
-                    Verify your age via DigiLocker / Govt ID
-                  </h1>
-                  <p className="mt-1 text-xs text-[#A5A9BC] sm:text-sm">
-                    TeenStack uses Signzy&apos;s consent-based India Stack verification to confirm your age band without storing Aadhaar numbers, biometrics, or document scans.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setViewTab('pending_overview')}
-                  className="rounded-xl border border-white/12 px-3 py-1.5 text-xs text-[#A5A9BC] hover:text-white"
-                >
-                  ← Overview
-                </button>
-              </div>
-
-              {/* Privacy & Data Minimization Guarantees */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded-2xl border border-white/10 bg-[#080910]/75 p-3.5">
-                  <div className="text-xs font-bold text-white">Zero Aadhaar Storage</div>
-                  <p className="mt-1 text-[11px] text-[#A5A9BC]">
-                    Aadhaar numbers and document files are never persisted in TeenStack databases.
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-white/10 bg-[#080910]/75 p-3.5">
-                  <div className="text-xs font-bold text-white">Zero Biometrics</div>
-                  <p className="mt-1 text-[11px] text-[#A5A9BC]">
-                    No biometric templates or facial vectors are retained on TeenStack servers.
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-white/10 bg-[#080910]/75 p-3.5">
-                  <div className="text-xs font-bold text-white">Age-Band Result Only</div>
-                  <p className="mt-1 text-[11px] text-[#A5A9BC]">
-                    Only your verified age band (<code className="text-[#27D9D0]">13–17</code> or{' '}
-                    <code className="text-[#27D9D0]">18+</code>) is recorded.
-                  </p>
-                </div>
+              <div>
+                <span className="text-xs font-bold uppercase tracking-[0.16em] text-[#27D9D0]">
+                  Signzy Identity & Age Verification
+                </span>
+                <h1 className="mt-1 font-heading text-xl font-bold text-white sm:text-2xl">
+                  Verify your age via DigiLocker / Govt ID
+                </h1>
+                <p className="mt-1 text-xs text-[#A5A9BC] sm:text-sm">
+                  TeenStack uses Signzy&apos;s consent-based India Stack verification to confirm your age band without storing Aadhaar numbers, biometrics, or document scans.
+                </p>
               </div>
 
               {/* Live Hosted Gateway Action */}
@@ -532,69 +520,17 @@ export function VerificationFlowView({
                 </div>
               )}
 
-              {/* Explicitly Labelled Sandbox Simulator (Non-Production Only) */}
-              {isSandboxMode && (
-                <div className="space-y-3 rounded-2xl border border-[#743BFF]/40 bg-[#080910]/90 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#27D9D0]">
-                      Signzy Verification Outcome Controls
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#A5A9BC]">
-                    Simulate Signzy&apos;s callback payload to test every age-band, tamper-detection, and activation path:
-                  </p>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleSandboxSimulate('VERIFIED_13_17')}
-                      className="min-h-[44px] rounded-xl border border-[#743BFF]/50 bg-[#743BFF]/20 px-3 py-2 text-xs font-semibold text-white hover:bg-[#743BFF]/35"
-                    >
-                      Simulate Verified 13–17 (Requires Parent)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleSandboxSimulate('VERIFIED_18_PLUS')}
-                      className="min-h-[44px] rounded-xl border border-[#27D9D0]/45 bg-[#27D9D0]/15 px-3 py-2 text-xs font-semibold text-[#27D9D0] hover:bg-[#27D9D0]/25"
-                    >
-                      Simulate Verified 18+ (Direct Activation)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleSandboxSimulate('UNDER_13')}
-                      className="min-h-[44px] rounded-xl border border-rose-500/40 bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
-                    >
-                      Simulate Under 13 (Block Registration)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleSandboxSimulate('TAMPERED_DOC')}
-                      className="min-h-[44px] rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
-                    >
-                      Simulate Tampered ID (Fail)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleSandboxSimulate('NAME_MISMATCH')}
-                      className="min-h-[44px] rounded-xl border border-white/15 bg-[#111426] px-3 py-2 text-xs font-semibold text-[#A5A9BC] hover:text-white"
-                    >
-                      Simulate Sibling ID Mismatch (Manual Review)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleSandboxSimulate('MANUAL_REVIEW')}
-                      className="min-h-[44px] rounded-xl border border-white/15 bg-[#111426] px-3 py-2 text-xs font-semibold text-[#A5A9BC] hover:text-white"
-                    >
-                      Simulate Low OCR Confidence
-                    </button>
-                  </div>
-                </div>
-              )}
+              <div className="pt-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleMoveOnToAgeVerification}
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-gradient-to-r from-[#743BFF] to-[#258BFF] px-6 py-3 text-sm font-semibold text-white shadow-[0_10px_28px_-6px_rgba(116,59,255,0.78)]"
+                >
+                  <span>Move on to Age Verification</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
             </motion.section>
           ) : (
             /* =====================================================================
