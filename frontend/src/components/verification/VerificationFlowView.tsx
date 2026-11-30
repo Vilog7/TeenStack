@@ -79,23 +79,17 @@ export function VerificationFlowView({
   const ageSessionPending = overview?.ageVerification?.status === 'PENDING';
   const hostedUrl = overview?.ageVerification?.hostedUrl || '';
 
-  const refreshVerificationState = async () => {
-    setBusy(true);
-    setErrorMsg('');
-    try {
-      const res = await api.getVerificationStatus();
-      onUpdateUser(res.user);
-      setStatusBanner('Verification status synchronized.');
-      setTimeout(() => setStatusBanner(''), 2500);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Could not refresh verification status.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   useEffect(() => {
-    refreshVerificationState();
+    let cancelled = false;
+    api
+      .getVerificationStatus()
+      .then((res) => {
+        if (!cancelled) onUpdateUser(res.user);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -200,15 +194,6 @@ export function VerificationFlowView({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={refreshVerificationState}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/12 bg-[#111426] px-3 py-1.5 text-xs font-medium text-[#A5A9BC] hover:text-white"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'ts-spin' : ''}`} />
-            <span>Sync Status</span>
-          </button>
           <button
             type="button"
             onClick={onLogout}
@@ -515,7 +500,7 @@ export function VerificationFlowView({
               {hostedUrl && isTrustedSignzyOrDigiLockerGateway(hostedUrl) && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#258BFF]/40 bg-[#258BFF]/10 p-4">
                   <div className="text-xs text-white">
-                    <strong>Signzy DigiLocker Gateway Ready:</strong> Complete consent on DigiLocker, then click Sync Status.
+                    <strong>Signzy DigiLocker Gateway Ready:</strong> Complete consent on DigiLocker, then click Check Result.
                   </div>
                   <div className="flex gap-2">
                     <a
@@ -634,9 +619,6 @@ export function VerificationFlowView({
                       ? 'Age Verified (13–17) — Parental Consent Required'
                       : 'Complete Signzy Age Verification to Activate'}
                   </h1>
-                  <p className="mt-1 text-xs text-[#A5A9BC] sm:text-sm">
-                    Posting, messaging, courses, and profile discovery are disabled on the server until all required verification checks pass.
-                  </p>
                 </div>
               </div>
 
@@ -794,10 +776,6 @@ export function VerificationFlowView({
           )}
         </AnimatePresence>
       </main>
-
-      <footer className="text-center text-[11px] text-[#A5A9BC]/70">
-        TeenStack Child Safety &amp; DPDP Act 2023 Verification Architecture · Internal provider identifiers hidden
-      </footer>
     </div>
   );
 }

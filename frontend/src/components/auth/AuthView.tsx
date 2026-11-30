@@ -752,10 +752,6 @@ export function AuthView({
           </motion.div>
         </motion.div>
       </main>
-
-      <div className="text-center text-[10px] text-[#A5A9BC]/70 sm:text-[11px]">
-        AES-256-GCM Encrypted PII · Salted Scrypt · DPDP Act 2023 & Rules 2025 Architecture
-      </div>
     </div>
   );
 }
