@@ -13,6 +13,7 @@
   --border-glow: rgba(116, 59, 255, 0.42);
   --font-heading: 'Space Grotesk', system-ui, -apple-system, sans-serif;
   --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --icon-check: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'></polyline></svg>");
 }
 
 @layer base {
@@ -65,6 +66,64 @@
 
 .ts-input:is(:user-valid, .user-valid-fallback):not(:placeholder-shown) {
   border-color: rgba(39, 217, 208, 0.48);
+}
+
+/* Accessible custom checkbox with CSS mask & forced-colors support (modern-web-guidance: checkbox) */
+.ts-checkbox {
+  --checkbox-size: 1.2em;
+  --checkbox-icon-size: 0.72em;
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  inline-size: var(--checkbox-size);
+  aspect-ratio: 1;
+  margin: 0;
+  border-radius: 0.35rem;
+  border: 1.75px solid rgba(165, 169, 188, 0.55);
+  background-color: #0b0e1d;
+  color: #080910;
+  cursor: pointer;
+}
+
+.ts-checkbox::before {
+  content: "";
+  inline-size: var(--checkbox-icon-size);
+  aspect-ratio: 1;
+  background-color: currentColor;
+  mask: var(--icon-check) no-repeat center / contain;
+  scale: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ts-checkbox::before {
+    transition: scale 150ms ease;
+  }
+}
+
+@media (forced-colors: active) {
+  .ts-checkbox::before {
+    background-color: CanvasText;
+  }
+}
+
+.ts-checkbox:checked {
+  border-color: #27d9d0;
+  background: linear-gradient(135deg, #27d9d0 0%, #258bff 100%);
+}
+
+.ts-checkbox:checked::before {
+  scale: 1;
+}
+
+.ts-checkbox:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.ts-checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 /* Native dialog scroll containment & open-scoped display (modern-web-guidance: dialog & light-dismiss-a-dialog) */

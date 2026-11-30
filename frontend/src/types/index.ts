@@ -2,6 +2,8 @@ export type AppRoute =
   | 'landing'
   | 'login'
   | 'signup'
+  | 'terms'
+  | 'privacy'
   | 'verification'
   | 'parent-portal'
   | 'onboarding'

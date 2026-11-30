@@ -48,6 +48,9 @@ export function AuthView({
   const [mobile, setMobile] = useState('');
   const [username, setUsername] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
 
   // UI feedback state
   const [showPassword, setShowPassword] = useState(false);
@@ -87,6 +90,14 @@ export function AuthView({
       setErrorMsg('Please enter your date of birth.');
       return;
     }
+    if (!acceptedTerms) {
+      setErrorMsg('Please accept the Terms of Service to continue.');
+      return;
+    }
+    if (!acceptedPrivacy) {
+      setErrorMsg('Please accept the Privacy Policy to continue.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -98,8 +109,9 @@ export function AuthView({
         dob: declaredDob,
         age: 16,
         password: signupPassword,
-        marketingOptIn: false,
-        acceptedTerms: true,
+        marketingOptIn,
+        acceptedTerms,
+        acceptedPrivacy,
       });
       onAuthenticated(res.user, [], true);
     } catch (err: any) {
@@ -619,6 +631,87 @@ export function AuthView({
                         </div>
                       </div>
                     </div>
+
+                    <fieldset className="space-y-1 rounded-2xl border border-white/10 bg-[#0B0E1D]/75 px-3.5 py-2">
+                      <legend className="ts-visually-hidden">
+                        Legal agreements and marketing communication preferences
+                      </legend>
+
+                      <div className="flex min-h-[44px] items-center gap-3">
+                        <input
+                          id="signup-accept-terms"
+                          name="accepted_terms"
+                          type="checkbox"
+                          required
+                          checked={acceptedTerms}
+                          onChange={(e) => {
+                            setAcceptedTerms(e.target.checked);
+                            if (errorMsg) setErrorMsg('');
+                          }}
+                          className="ts-checkbox text-sm"
+                        />
+                        <label
+                          htmlFor="signup-accept-terms"
+                          className="cursor-pointer text-xs leading-snug text-[#A5A9BC]"
+                        >
+                          I agree to the{' '}
+                          <a
+                            href="#/terms"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-[#27D9D0] underline decoration-[#27D9D0]/50 underline-offset-2 hover:text-white"
+                          >
+                            Terms of Service
+                          </a>
+                        </label>
+                      </div>
+
+                      <div className="flex min-h-[44px] items-center gap-3 border-t border-white/6">
+                        <input
+                          id="signup-accept-privacy"
+                          name="accepted_privacy"
+                          type="checkbox"
+                          required
+                          checked={acceptedPrivacy}
+                          onChange={(e) => {
+                            setAcceptedPrivacy(e.target.checked);
+                            if (errorMsg) setErrorMsg('');
+                          }}
+                          className="ts-checkbox text-sm"
+                        />
+                        <label
+                          htmlFor="signup-accept-privacy"
+                          className="cursor-pointer text-xs leading-snug text-[#A5A9BC]"
+                        >
+                          I have read and agree to the{' '}
+                          <a
+                            href="#/privacy"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-[#27D9D0] underline decoration-[#27D9D0]/50 underline-offset-2 hover:text-white"
+                          >
+                            Privacy Policy
+                          </a>
+                        </label>
+                      </div>
+
+                      <div className="flex min-h-[44px] items-center gap-3 border-t border-white/6">
+                        <input
+                          id="signup-marketing-optin"
+                          name="marketing_opt_in"
+                          type="checkbox"
+                          checked={marketingOptIn}
+                          onChange={(e) => setMarketingOptIn(e.target.checked)}
+                          className="ts-checkbox text-sm"
+                        />
+                        <label
+                          htmlFor="signup-marketing-optin"
+                          className="cursor-pointer text-xs leading-snug text-[#A5A9BC]"
+                        >
+                          Send me Marketing Messages, hackathon updates, and TeenStack announcements
+                        </label>
+                      </div>
+                    </fieldset>
 
                     <motion.button
                       layout

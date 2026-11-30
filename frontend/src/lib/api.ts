@@ -423,6 +423,7 @@ export const api = {
     password: string;
     marketingOptIn: boolean;
     acceptedTerms: boolean;
+    acceptedPrivacy?: boolean;
   }) {
     try {
       const res = await request<{ user: UserAccount; token: string }>('/api/auth/signup', {
@@ -470,7 +471,7 @@ export const api = {
           parentalConsent: null,
         },
         age: payload.age || 16,
-        marketingOptIn: false,
+        marketingOptIn: Boolean(payload.marketingOptIn),
         onboardingStep: 1,
         onboardingCompleted: false,
         passwordPlain: payload.password,

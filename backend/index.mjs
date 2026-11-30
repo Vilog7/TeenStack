@@ -449,7 +449,17 @@ export function createTeenStackServer({
       if (pathname === '/api/auth/signup' && method === 'POST') {
         if (!checkRateLimit(req, res, 'signup', 10, 60_000)) return;
         const body = await readJsonBody(req);
-        const { fullName, username, email, phone, mobile, dob, declaredDob, password } = body;
+        const {
+          fullName,
+          username,
+          email,
+          phone,
+          mobile,
+          dob,
+          declaredDob,
+          password,
+          marketingOptIn,
+        } = body;
 
         const userRow = engine.registerPendingStudent({
           fullName,
@@ -459,6 +469,11 @@ export function createTeenStackServer({
           username,
           password,
         });
+
+        if (marketingOptIn) {
+          db.prepare('UPDATE users SET marketing_opt_in = 1 WHERE id = ?').run(userRow.id);
+          userRow.marketing_opt_in = 1;
+        }
 
         // Issue restricted verification-only session (account_status = PENDING_VERIFICATION)
         const token = randomBytes(32).toString('hex');

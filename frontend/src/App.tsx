@@ -3,6 +3,7 @@ import { MotionConfig, AnimatePresence, motion } from 'motion/react';
 import { AmbientBackground } from './components/motion/AmbientBackground';
 import { LandingView } from './components/landing/LandingView';
 import { AuthView } from './components/auth/AuthView';
+import { LegalDocumentView } from './components/legal/LegalDocumentView';
 import { VerificationFlowView } from './components/verification/VerificationFlowView';
 import { ParentPortalView } from './components/verification/ParentPortalView';
 import { OnboardingView } from './components/onboarding/OnboardingView';
@@ -40,6 +41,8 @@ const VALID_ROUTES: AppRoute[] = [
   'landing',
   'login',
   'signup',
+  'terms',
+  'privacy',
   'verification',
   'parent-portal',
   'onboarding',
@@ -178,7 +181,11 @@ export function App() {
   useEffect(() => {
     (async () => {
       const initialLoc = parseHashLocation();
-      if (initialLoc.route === 'parent-portal') {
+      if (
+        initialLoc.route === 'parent-portal' ||
+        initialLoc.route === 'terms' ||
+        initialLoc.route === 'privacy'
+      ) {
         if (initialLoc.inviteToken) setParentInviteToken(initialLoc.inviteToken);
         setBooting(false);
         return;
@@ -428,7 +435,13 @@ export function App() {
 
         {/* Pre-Auth, Parent Portal, Verification Gate & Setup Views */}
         {!isAuthAppSection ? (
-          route === 'parent-portal' ? (
+          route === 'terms' || route === 'privacy' ? (
+            <LegalDocumentView
+              docType={route}
+              onSwitchDoc={(next) => navigate(next)}
+              onBackToSignup={() => navigate('signup')}
+            />
+          ) : route === 'parent-portal' ? (
             <ParentPortalView
               initialInviteToken={parentInviteToken}
               onExitPortal={() => {
