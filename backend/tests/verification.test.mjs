@@ -57,7 +57,7 @@ test('1. Pending registration encrypts PII at rest, locks features, and blocks d
         fullName: 'Riya Deshmukh',
         declaredDob: '2003-01-01', // Fake 23yo declaration!
         email: 'riya@student.in',
-        mobile: '+91 98765 43210',
+        mobile: '+91 98452 63719',
         username: 'riya_codes',
         password: 'StrongPassword#1',
       },
@@ -83,7 +83,7 @@ test('1. Pending registration encrypts PII at rest, locks features, and blocks d
         fullName: 'Another Student',
         declaredDob: '2009-05-05',
         email: 'other@student.in',
-        mobile: '09876543210',
+        mobile: '09845263719',
         username: 'other_user',
         password: 'StrongPassword#1',
       },

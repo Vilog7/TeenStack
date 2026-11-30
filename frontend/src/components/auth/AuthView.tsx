@@ -18,6 +18,7 @@ import {
   validateStudentEmailSync,
   verifyStudentEmailDeliverability,
 } from '../../lib/emailValidation';
+import { validateGenuinePhoneNumber } from '../../lib/phoneValidation';
 import type { UserAccount, UserInteraction } from '../../types';
 
 interface AuthViewProps {
@@ -72,6 +73,26 @@ export function AuthView({
   const [emailError, setEmailError] = useState('');
   const [emailSuggestion, setEmailSuggestion] = useState('');
   const [politeAnnouncement, setPoliteAnnouncement] = useState('');
+
+  const mobileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mobileEdited, setMobileEdited] = useState(false);
+  const [mobileStatus, setMobileStatus] = useState<'idle' | 'valid' | 'invalid'>('idle');
+  const [mobileError, setMobileError] = useState('');
+
+  const runMobileValidation = (candidateMobile: string): boolean => {
+    const check = validateGenuinePhoneNumber(candidateMobile, 'student mobile number');
+    if (!check.valid) {
+      const msg = check.error || 'Please enter a valid 10-digit student mobile number.';
+      mobileInputRef.current?.setCustomValidity(msg);
+      setMobileStatus('invalid');
+      setMobileError(msg);
+      return false;
+    }
+    mobileInputRef.current?.setCustomValidity('');
+    setMobileStatus('valid');
+    setMobileError('');
+    return true;
+  };
 
   const announceEmailIssuePolitely = (msg: string) => {
     setPoliteAnnouncement('');
@@ -164,9 +185,9 @@ export function AuthView({
       );
       return;
     }
-    const mobileDigits = mobile.replace(/\D+/g, '');
-    if (mobileDigits.length < 10 || mobileDigits.length > 15) {
-      setErrorMsg('Please enter a valid 10-digit student mobile number.');
+    const isMobileOk = runMobileValidation(mobile);
+    if (!isMobileOk) {
+      mobileInputRef.current?.focus();
       return;
     }
     if (!declaredDob) {
@@ -721,23 +742,74 @@ export function AuthView({
                         <label htmlFor="signup-mobile" className="mb-1 block text-xs font-medium text-white">
                           Student Mobile Number
                         </label>
-                        <input
-                          id="signup-mobile"
-                          name="mobile"
-                          type="tel"
-                          required
-                          pattern="[\d\s+\-()]{10,18}"
-                          autoComplete="tel"
-                          enterKeyHint="next"
-                          value={mobile}
-                          onChange={(e) => setMobile(e.target.value)}
-                          placeholder="+91 98765 43210"
-                          className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] px-3.5 py-2 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#743BFF] sm:text-sm"
-                        />
-                        <div className="ts-field-error mt-1 items-center gap-1.5 text-xs text-rose-400">
-                          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>Enter your 10-digit mobile number.</span>
+                        <div className="relative">
+                          <input
+                            ref={mobileInputRef}
+                            id="signup-mobile"
+                            name="mobile"
+                            type="tel"
+                            required
+                            autoComplete="tel"
+                            enterKeyHint="next"
+                            value={mobile}
+                            aria-invalid={mobileStatus === 'invalid' ? 'true' : 'false'}
+                            aria-describedby={
+                              mobileStatus === 'invalid' ? 'signup-mobile-error' : undefined
+                            }
+                            data-email-verified={mobileStatus === 'valid' ? 'true' : undefined}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setMobile(nextVal);
+                              setMobileEdited(true);
+                              mobileInputRef.current?.setCustomValidity('');
+                              if (mobileStatus === 'invalid') {
+                                const check = validateGenuinePhoneNumber(
+                                  nextVal,
+                                  'student mobile number'
+                                );
+                                if (check.valid) {
+                                  setMobileStatus('idle');
+                                  setMobileError('');
+                                }
+                              } else if (mobileStatus !== 'idle') {
+                                setMobileStatus('idle');
+                              }
+                            }}
+                            onBlur={() => {
+                              if (!mobileEdited && !mobile.trim()) return;
+                              runMobileValidation(mobile);
+                            }}
+                            placeholder="+91 98450 62719"
+                            className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] py-2 pr-10 pl-3.5 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#743BFF] sm:text-sm"
+                          />
+                          {mobileStatus === 'valid' && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[#27D9D0]"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </span>
+                          )}
+                          {mobileStatus === 'invalid' && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-rose-400"
+                            >
+                              <AlertCircle className="h-4 w-4" />
+                            </span>
+                          )}
                         </div>
+                        {mobileStatus === 'invalid' && mobileError && (
+                          <div
+                            id="signup-mobile-error"
+                            className="mt-1 flex items-start gap-1.5 text-xs text-rose-400"
+                          >
+                            <span role="img" aria-label="Error" className="mt-0.5 shrink-0">
+                              <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            </span>
+                            <span>{mobileError}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 

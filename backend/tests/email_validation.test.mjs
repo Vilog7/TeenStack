@@ -91,7 +91,7 @@ test('POST /api/auth/signup and GET /api/auth/check-email block random & non-exi
         fullName: 'Test Student',
         username: 'student_test1',
         email: 'asdfghjkl@gmail.com',
-        phone: '9876543210',
+        phone: '9845263718',
         dob: '2010-05-10',
         password: 'StrongPassword123!',
       }),
@@ -99,6 +99,23 @@ test('POST /api/auth/signup and GET /api/auth/check-email block random & non-exi
     assert.equal(badSignup.status, 400);
     const badBody = await badSignup.json();
     assert.equal(badBody.code, 'EMAIL_RANDOM_OR_FAKE');
+
+    // Check signup rejection for fake / sequential phone number
+    const badPhoneSignup = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Aarav Kulkarni',
+        username: 'aarav_badphone',
+        email: 'aarav.kulkarni@gmail.com',
+        phone: '9876543210',
+        dob: '2010-05-10',
+        password: 'StrongPassword123!',
+      }),
+    });
+    assert.equal(badPhoneSignup.status, 400);
+    const badPhoneBody = await badPhoneSignup.json();
+    assert.equal(badPhoneBody.code, 'PHONE_RANDOM_OR_FAKE');
 
     // Live DNS check on non-existent random domain (when network available, or verified NXDOMAIN)
     const nxRes = await validateStudentEmail('vihaan@nonexistent-teenstack-domain-99887766.com', {
@@ -112,7 +129,7 @@ test('POST /api/auth/signup and GET /api/auth/check-email block random & non-exi
       }
     }
 
-    // Valid student signup succeeds
+    // Valid student signup -> 13–17 age verify -> parent temp-mail/fake-phone blocked -> real parent Yes & No email reply
     const okSignup = await fetch(`${base}/api/auth/signup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -120,12 +137,133 @@ test('POST /api/auth/signup and GET /api/auth/check-email block random & non-exi
         fullName: 'Aarav Kulkarni',
         username: 'aarav_kulkarni',
         email: 'aarav.kulkarni@gmail.com',
-        phone: '9876543211',
+        phone: '9845263718',
         dob: '2010-05-10',
         password: 'StrongPassword123!',
       }),
     });
     assert.equal(okSignup.status, 201);
+    const { token: studentToken } = await okSignup.json();
+
+    await fetch(`${base}/api/verification/age/initiate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${studentToken}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    await fetch(`${base}/api/verification/age/sandbox-simulate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${studentToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario: 'VERIFIED_13_17' }),
+    });
+
+    // Block temp-mail as parent email
+    const tempParentRes = await fetch(`${base}/api/verification/parent/invite`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${studentToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        parentEmail: 'guardian99@1secmail.com',
+        parentMobile: '+91 98114 55623',
+      }),
+    });
+    assert.equal(tempParentRes.status, 400);
+    assert.equal((await tempParentRes.json()).code, 'EMAIL_DISPOSABLE_BLOCKED');
+
+    // Block fake/repeated parent phone number
+    const fakeParentPhoneRes = await fetch(`${base}/api/verification/parent/invite`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${studentToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        parentEmail: 'rajesh.kulkarni@gmail.com',
+        parentMobile: '9999999999',
+      }),
+    });
+    assert.equal(fakeParentPhoneRes.status, 400);
+    assert.equal((await fakeParentPhoneRes.json()).code, 'PHONE_RANDOM_OR_FAKE');
+
+    // Valid parent Verify -> generates immediate consent email with Yes and No buttons
+    const validParentRes = await fetch(`${base}/api/verification/parent/invite`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${studentToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        parentEmail: 'rajesh.kulkarni@gmail.com',
+        parentMobile: '+91 98114 55623',
+      }),
+    });
+    assert.equal(validParentRes.status, 201);
+    const parentInviteData = await validParentRes.json();
+    assert.ok(parentInviteData.consentReplyToken);
+
+    const outbox = app.consentMailer.getRecentOutbox();
+    assert.equal(outbox.length, 1);
+    assert.equal(outbox[0].toEmail, 'rajesh.kulkarni@gmail.com');
+    assert.ok(outbox[0].html.includes('decision=yes'));
+    assert.ok(outbox[0].html.includes('decision=no'));
+
+    // Parent clicks YES -> student account immediately becomes ACTIVE
+    const yesReplyRes = await fetch(`${base}/api/verification/parent/email-reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: parentInviteData.consentReplyToken,
+        decision: 'yes',
+      }),
+    });
+    assert.equal(yesReplyRes.status, 200);
+    const yesData = await yesReplyRes.json();
+    assert.equal(yesData.consentStatus, 'APPROVED');
+    assert.equal(yesData.studentAccountStatus, 'ACTIVE');
+
+    // Second student where parent clicks NO -> student account becomes PARENT_REJECTED & session invalidated
+    const s2 = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Kabir Nair',
+        username: 'kabir_nair',
+        email: 'kabir.nair@outlook.com',
+        phone: '9822473619',
+        dob: '2011-02-14',
+        password: 'StrongPassword123!',
+      }),
+    });
+    const { token: tok2 } = await s2.json();
+    await fetch(`${base}/api/verification/age/initiate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok2}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    await fetch(`${base}/api/verification/age/sandbox-simulate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok2}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario: 'VERIFIED_13_17' }),
+    });
+    const p2 = await fetch(`${base}/api/verification/parent/invite`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok2}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        parentEmail: 'meena.nair@outlook.com',
+        parentMobile: '+91 98335 64718',
+      }),
+    });
+    const p2Data = await p2.json();
+    const noReplyRes = await fetch(`${base}/api/verification/parent/email-reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: p2Data.consentReplyToken,
+        decision: 'no',
+      }),
+    });
+    assert.equal(noReplyRes.status, 200);
+    const noData = await noReplyRes.json();
+    assert.equal(noData.consentStatus, 'REJECTED');
+    assert.equal(noData.studentAccountStatus, 'PARENT_REJECTED');
+
+    // Student session was terminated so app returns to landing page
+    const meAfterNo = await fetch(`${base}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${tok2}` },
+    }).then((r) => r.json());
+    assert.equal(meAfterNo.authenticated, false);
   } finally {
     await new Promise((resolve) => app.server.close(resolve));
     app.db.close();

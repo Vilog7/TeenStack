@@ -93,6 +93,17 @@ const ROUTE_ORB_TRANSFORMS: Record<AppRoute, OrbTransform> = {
     cyanY: '22vh',
     cyanOpacity: 0.16,
   },
+  'parent-consent-reply': {
+    violetX: '16vw',
+    violetY: '-18vh',
+    violetScale: 1.02,
+    blueX: '-20vw',
+    blueY: '12vh',
+    blueScale: 1.04,
+    cyanX: '0vw',
+    cyanY: '22vh',
+    cyanOpacity: 0.18,
+  },
   onboarding: {
     violetX: '0vw',
     violetY: '-30vh',

@@ -94,10 +94,11 @@ async function createVerifiedStudent(
   });
 
   if (ageScenario === 'VERIFIED_13_17') {
+    const guardianSafeEmail = `guardian.${username.replace(/_/g, '.')}@family.in`;
     const inv = await h.apiCall('/api/verification/parent/invite', {
       method: 'POST',
       token,
-      body: { parentEmail: `guardian.${username}@example.com`, parentMobile: '+91 98111 22334' },
+      body: { parentEmail: guardianSafeEmail, parentMobile: '+91 98111 22334' },
     });
     const ex = await h.apiCall('/api/parent-portal/session/exchange', {
       method: 'POST',
@@ -110,7 +111,7 @@ async function createVerifiedStudent(
       body: {
         parentName: 'Verified Guardian',
         parentMobile: '+91 98111 22334',
-        parentEmail: `guardian.${username}@example.com`,
+        parentEmail: guardianSafeEmail,
         relationshipType: 'mother',
       },
     });

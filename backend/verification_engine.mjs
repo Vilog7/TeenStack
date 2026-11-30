@@ -10,6 +10,7 @@ import {
 } from './security.mjs';
 import { INTERNAL_VERIFICATION_STATES } from './signzy_age_verification.mjs';
 import { validateStudentEmailFormat } from './email_validator.mjs';
+import { validateGenuinePhoneNumber } from './phone_validator.mjs';
 
 export const CURRENT_CONSENT_VERSION = 'DPDP-TEENSTACK-CONSENT-v2026.1';
 const AGE_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -259,9 +260,11 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
       err.suggestion = emailCheck.suggestion;
       throw err;
     }
-    if (!cleanMobile || cleanMobile.length < 10 || cleanMobile.length > 15) {
-      const err = new Error('Please enter a valid 10-digit mobile number.');
+    const phoneCheck = validateGenuinePhoneNumber(mobile, { fieldLabel: 'student mobile number' });
+    if (!phoneCheck.valid) {
+      const err = new Error(phoneCheck.error);
       err.status = 400;
+      err.code = phoneCheck.code;
       throw err;
     }
     if (!/^[a-z0-9_.]{3,24}$/.test(cleanUsername)) {
@@ -533,24 +536,15 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
     const cleanParentEmail = normalizeEmail(parentEmail);
     const cleanParentMobile = normalizeMobile(parentMobile);
 
-    if (!cleanParentEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanParentEmail)) {
-      const err = new Error("Please enter a valid parent or legal guardian's email address.");
-      err.status = 400;
-      throw err;
-    }
-    if (!cleanParentMobile || cleanParentMobile.length < 10 || cleanParentMobile.length > 15) {
-      const err = new Error("Please enter a valid 10-digit parent or legal guardian's mobile number.");
-      err.status = 400;
-      throw err;
-    }
-
-    const parentEmailHash = cryptoCtx.blindIndex('email', cleanParentEmail);
-    const parentMobileHash = cryptoCtx.blindIndex('mobile', cleanParentMobile);
+    const parentEmailHash = cleanParentEmail ? cryptoCtx.blindIndex('email', cleanParentEmail) : '';
+    const parentMobileHash = cleanParentMobile
+      ? cryptoCtx.blindIndex('mobile', cleanParentMobile)
+      : '';
 
     // ANTI-SPOOFING: Block student entering their own email or mobile number as their parent's!
     if (
-      parentEmailHash === studentRow.email_lookup_hash ||
-      parentMobileHash === studentRow.mobile_lookup_hash
+      (parentEmailHash && parentEmailHash === studentRow.email_lookup_hash) ||
+      (parentMobileHash && parentMobileHash === studentRow.mobile_lookup_hash)
     ) {
       writeAuditLog({
         userReference: studentRow.id,
@@ -570,6 +564,25 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
       throw err;
     }
 
+    const parentEmailCheck = validateStudentEmailFormat(cleanParentEmail);
+    if (!parentEmailCheck.valid) {
+      const err = new Error(parentEmailCheck.error);
+      err.status = 400;
+      err.code = parentEmailCheck.code;
+      err.suggestion = parentEmailCheck.suggestion;
+      throw err;
+    }
+
+    const parentPhoneCheck = validateGenuinePhoneNumber(parentMobile, {
+      fieldLabel: "parent's mobile number",
+    });
+    if (!parentPhoneCheck.valid) {
+      const err = new Error(parentPhoneCheck.error);
+      err.status = 400;
+      err.code = parentPhoneCheck.code;
+      throw err;
+    }
+
     // Invalidate any previous unconsumed invite tokens for this student so only 1 link is live
     db.prepare(`
       UPDATE parent_verifications
@@ -582,6 +595,12 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
     const pvId = `prv_${randomBytes(8).toString('hex')}`;
     const now = new Date();
     const inviteExpiresAt = new Date(now.getTime() + PARENT_INVITE_TTL_MS).toISOString();
+    const expMs = new Date(inviteExpiresAt).getTime();
+    const replySig = cryptoCtx.blindIndex(
+      'parent_consent_reply',
+      `${pvId}:${expMs}:${inviteTokenHash}`
+    );
+    const consentReplyToken = `${pvId}.${expMs}.${replySig}`;
 
     db.prepare(`
       INSERT INTO parent_verifications (
@@ -614,6 +633,8 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
       parentVerificationId: pvId,
       inviteExpiresAt,
       maskedParentMobile: maskMobile(parentMobile),
+      cleanParentEmail,
+      consentReplyToken,
       // Only return raw link directly in non-production sandbox/dev mode for QA testing;
       // in production this token is dispatched out-of-band to the parent's email/SMS channel.
       sandboxPortalInviteToken: signzyService.isProd ? undefined : rawInviteToken,
@@ -738,14 +759,20 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
       err.status = 400;
       throw err;
     }
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      const err = new Error('Please enter a valid parent email address.');
+    const detailEmailCheck = validateStudentEmailFormat(cleanEmail);
+    if (!detailEmailCheck.valid) {
+      const err = new Error(detailEmailCheck.error);
       err.status = 400;
+      err.code = detailEmailCheck.code;
       throw err;
     }
-    if (!cleanMobile || cleanMobile.length < 10 || cleanMobile.length > 15) {
-      const err = new Error('Please enter a valid 10-digit parent mobile number.');
+    const detailPhoneCheck = validateGenuinePhoneNumber(parentMobile, {
+      fieldLabel: 'parent mobile number',
+    });
+    if (!detailPhoneCheck.valid) {
+      const err = new Error(detailPhoneCheck.error);
       err.status = 400;
+      err.code = detailPhoneCheck.code;
       throw err;
     }
 
@@ -1143,6 +1170,170 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
     };
   }
 
+  /**
+   * Processes a signed single-use Yes / No parental consent reply from the parent's email.
+   */
+  function processParentEmailConsentReply({ replyToken, decision }) {
+    const rawTok = String(replyToken || '').trim();
+    const parts = rawTok.split('.');
+    if (parts.length !== 3) {
+      const err = new Error('Invalid parent consent reply link.');
+      err.status = 400;
+      err.code = 'INVALID_REPLY_TOKEN';
+      throw err;
+    }
+
+    const [pvId, expMsStr, sig] = parts;
+    const expMs = Number(expMsStr);
+    if (!pvId || !Number.isFinite(expMs) || !sig) {
+      const err = new Error('Invalid parent consent reply link.');
+      err.status = 400;
+      err.code = 'INVALID_REPLY_TOKEN';
+      throw err;
+    }
+
+    const pvRow = db.prepare('SELECT * FROM parent_verifications WHERE id = ?').get(pvId);
+    if (!pvRow) {
+      const err = new Error('Parent consent request was not found.');
+      err.status = 404;
+      throw err;
+    }
+
+    const expectedSig = cryptoCtx.blindIndex(
+      'parent_consent_reply',
+      `${pvRow.id}:${expMs}:${pvRow.invite_token_hash}`
+    );
+    if (expectedSig !== sig) {
+      const err = new Error('Invalid or tampered parent consent signature.');
+      err.status = 401;
+      err.code = 'INVALID_REPLY_SIGNATURE';
+      throw err;
+    }
+
+    const normDecision = String(decision || '').trim().toLowerCase();
+    const cleanDecision =
+      normDecision === 'yes' || normDecision === 'approved'
+        ? 'APPROVED'
+        : normDecision === 'no' || normDecision === 'rejected'
+        ? 'REJECTED'
+        : '';
+
+    if (!cleanDecision) {
+      const err = new Error('Decision must be Yes (APPROVED) or No (REJECTED).');
+      err.status = 400;
+      throw err;
+    }
+
+    const studentRow = db.prepare('SELECT * FROM users WHERE id = ?').get(pvRow.student_id);
+    if (!studentRow) {
+      const err = new Error('Student account was not found.');
+      err.status = 404;
+      throw err;
+    }
+
+    const existingConsent = db
+      .prepare('SELECT * FROM parental_consents WHERE parent_verification_id = ?')
+      .get(pvRow.id);
+
+    if (existingConsent) {
+      if (existingConsent.consent_status === cleanDecision) {
+        const currentStatus = evaluateAndApplyAccountActivation(studentRow.id);
+        return {
+          consentTransactionId: existingConsent.id,
+          consentStatus: cleanDecision,
+          studentAccountStatus: currentStatus,
+          studentId: studentRow.id,
+          studentName: studentRow.full_name,
+          studentUsername: studentRow.username,
+          alreadyRecorded: true,
+        };
+      }
+      const err = new Error(
+        `A parental decision (${existingConsent.consent_status}) has already been recorded for this request.`
+      );
+      err.status = 409;
+      err.code = 'DUPLICATE_CONSENT_TRANSACTION';
+      throw err;
+    }
+
+    if (new Date(pvRow.invite_expires_at).getTime() <= Date.now() || expMs <= Date.now()) {
+      const err = new Error('This parent consent email link has expired (30-minute limit).');
+      err.status = 410;
+      err.code = 'INVITE_EXPIRED';
+      throw err;
+    }
+
+    const nowIso = new Date().toISOString();
+    const consentTxId = `csnt_${randomBytes(10).toString('hex')}`;
+    const rawWithdrawalToken = cleanDecision === 'APPROVED' ? generateOpaqueToken(32) : null;
+    const withdrawalTokenHash = rawWithdrawalToken ? hashToken(rawWithdrawalToken) : null;
+
+    if (cleanDecision === 'APPROVED') {
+      const authorityVal = signzyService.isProd ? 'VERIFIED' : 'SANDBOX_VERIFIED';
+      db.prepare(`
+        UPDATE parent_verifications
+        SET invite_consumed_at = ?,
+            adult_verification_status = 'VERIFIED_18_PLUS',
+            authority_verification_status = ?,
+            provider_reference = 'parent_email_consent_reply',
+            relationship_type = CASE WHEN relationship_type = 'UNSPECIFIED' THEN 'PARENT_GUARDIAN' ELSE relationship_type END
+        WHERE id = ?
+      `).run(nowIso, authorityVal, pvRow.id);
+    } else {
+      db.prepare(`
+        UPDATE parent_verifications
+        SET invite_consumed_at = ?
+        WHERE id = ?
+      `).run(nowIso, pvRow.id);
+    }
+
+    db.prepare(`
+      INSERT INTO parental_consents (
+        id, student_id, parent_verification_id, consent_status, consent_version,
+        provider_reference, verification_result, policy_acknowledgements_json,
+        withdrawal_token_hash, consent_timestamp, withdrawal_timestamp
+      ) VALUES (?, ?, ?, ?, ?, 'parent_email_consent_reply', ?, ?, ?, ?, NULL)
+    `).run(
+      consentTxId,
+      studentRow.id,
+      pvRow.id,
+      cleanDecision,
+      CURRENT_CONSENT_VERSION,
+      cleanDecision === 'APPROVED' ? 'EMAIL_YES_VERIFIED' : 'EMAIL_NO_DECLINED',
+      JSON.stringify({
+        purposeAndDataCollection: cleanDecision === 'APPROVED',
+        privacyAndSafetyPolicy: cleanDecision === 'APPROVED',
+        retentionAndWithdrawalRights: cleanDecision === 'APPROVED',
+        channel: 'parent_consent_email_reply',
+      }),
+      withdrawalTokenHash,
+      nowIso
+    );
+
+    writeAuditLog({
+      userReference: studentRow.id,
+      eventType: `PARENTAL_CONSENT_EMAIL_${cleanDecision}`,
+      eventStatus: cleanDecision,
+      providerReference: consentTxId,
+      actorRole: 'parent',
+      metadata: { parentVerificationId: pvRow.id },
+    });
+
+    const resultingStatus = evaluateAndApplyAccountActivation(studentRow.id);
+    if (cleanDecision === 'REJECTED') {
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(studentRow.id);
+    }
+
+    return {
+      consentTransactionId: consentTxId,
+      consentStatus: cleanDecision,
+      studentAccountStatus: resultingStatus,
+      studentId: studentRow.id,
+      studentName: studentRow.full_name,
+      studentUsername: studentRow.username,
+    };
+  }
+
   return {
     writeAuditLog,
     scheduleDataDeletion,
@@ -1157,6 +1348,7 @@ export function createVerificationEngine({ db, cryptoCtx, signzyService }) {
     verifyParentAdultAndAuthority,
     recordParentalConsent,
     withdrawParentalConsent,
+    processParentEmailConsentReply,
     getPublicStudentVerificationOverview,
   };
 }

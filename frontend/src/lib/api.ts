@@ -32,6 +32,8 @@ import {
 } from '../data/catalog';
 import { ecosystemFallback } from './ecosystemFallback';
 import { verifyStudentEmailDeliverability } from './emailValidation';
+import { validateGenuinePhoneNumber } from './phoneValidation';
+import { dispatchParentConsentEmailClientSide } from './parentConsentEmail';
 
 const TOKEN_KEY = 'teenstack_auth_token';
 const PARENT_SESSION_KEY = 'teenstack_parent_portal_token';
@@ -439,6 +441,10 @@ export const api = {
       const emailCheck = await verifyStudentEmailDeliverability(payload.email);
       if (!emailCheck.valid) {
         throw new Error(emailCheck.error || 'Please enter a valid, active email address.');
+      }
+      const phoneCheck = validateGenuinePhoneNumber(payload.phone, 'student mobile number');
+      if (!phoneCheck.valid) {
+        throw new Error(phoneCheck.error || 'Please enter a valid mobile number.');
       }
       if (payload.password.length < 8) {
         throw new Error('Password must be at least 8 characters long.');
@@ -885,20 +891,53 @@ export const api = {
     inviteExpiresAt: string;
     maskedParentMobile: string;
     sandboxPortalInviteToken?: string;
+    consentReplyToken?: string;
+    emailDispatched?: boolean;
+    emailDeliveryMode?: string;
     user: UserAccount;
   }> {
     try {
-      return await request('/api/verification/parent/invite', {
+      const res = await request<{
+        parentVerificationId: string;
+        inviteExpiresAt: string;
+        maskedParentMobile: string;
+        sandboxPortalInviteToken?: string;
+        consentReplyToken?: string;
+        emailDispatched?: boolean;
+        emailDeliveryMode?: string;
+        user: UserAccount;
+      }>('/api/verification/parent/invite', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+
+      if (!res.emailDispatched && res.consentReplyToken) {
+        const base = `${window.location.origin}${window.location.pathname}`;
+        const enc = encodeURIComponent(res.consentReplyToken);
+        const clientMail = await dispatchParentConsentEmailClientSide({
+          parentEmail: payload.parentEmail.trim(),
+          studentName: res.user.fullName,
+          studentUsername: res.user.username,
+          yesUrl: `${base}#/parent-consent-reply?token=${enc}&decision=yes`,
+          noUrl: `${base}#/parent-consent-reply?token=${enc}&decision=no`,
+        }).catch(() => ({ dispatched: false, mode: 'unconfigured' }));
+        if (clientMail.dispatched) {
+          res.emailDispatched = true;
+          res.emailDeliveryMode = clientMail.mode;
+        }
+      }
+      return res;
     } catch (err: any) {
       if (err?.isApiError) throw err;
       const uid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY) || DEFAULT_DEMO_USER.id;
       const users = getStaticUsers();
       const idx = users.findIndex((u) => u.id === uid);
       const student = idx >= 0 ? users[idx] : DEFAULT_DEMO_USER;
-      const normMobile = (s: string) => s.replace(/\D+/g, '').replace(/^91(?=\d{10}$)/, '');
+      const normMobile = (s: string) =>
+        s
+          .replace(/\D+/g, '')
+          .replace(/^0(?=\d{10}$)/, '')
+          .replace(/^91(?=\d{10}$)/, '');
 
       if (
         payload.parentEmail.trim().toLowerCase() === student.email.trim().toLowerCase() ||
@@ -909,10 +948,25 @@ export const api = {
         );
       }
 
+      const emailValid = await verifyStudentEmailDeliverability(payload.parentEmail);
+      if (!emailValid.valid) {
+        throw new Error(emailValid.error || "Please enter your parent's real email address.");
+      }
+
+      const phoneValid = validateGenuinePhoneNumber(
+        payload.parentMobile,
+        "parent's mobile number"
+      );
+      if (!phoneValid.valid) {
+        throw new Error(phoneValid.error || "Please enter your parent's real mobile number.");
+      }
+
+      const pvId = `prv-${Date.now()}`;
+      const expiresAt = Date.now() + 30 * 60 * 1000;
       const token = `sbx_inv_${Date.now()}`;
       const invites = loadJson<Record<string, any>>(STATIC_PARENT_INVITES_KEY, {});
       invites[token] = {
-        id: `prv-${Date.now()}`,
+        id: pvId,
         studentId: student.id,
         parentName: '',
         parentEmail: payload.parentEmail.trim(),
@@ -921,10 +975,30 @@ export const api = {
         adultVerificationStatus: 'PENDING',
         authorityVerificationStatus: 'PENDING',
         consumed: false,
-        expiresAt: Date.now() + 30 * 60 * 1000,
+        expiresAt,
         consent: null,
       };
       saveJson(STATIC_PARENT_INVITES_KEY, invites);
+
+      const staticPayloadJson = JSON.stringify({
+        uid: student.id,
+        pvId,
+        inv: token,
+        name: student.fullName,
+        handle: student.username,
+        exp: expiresAt,
+      });
+      const consentReplyToken = `st_${btoa(encodeURIComponent(staticPayloadJson))}`;
+      const base = `${window.location.origin}${window.location.pathname}`;
+      const enc = encodeURIComponent(consentReplyToken);
+
+      const clientMail = await dispatchParentConsentEmailClientSide({
+        parentEmail: payload.parentEmail.trim(),
+        studentName: student.fullName,
+        studentUsername: student.username,
+        yesUrl: `${base}#/parent-consent-reply?token=${enc}&decision=yes`,
+        noUrl: `${base}#/parent-consent-reply?token=${enc}&decision=no`,
+      }).catch(() => ({ dispatched: false, mode: 'unconfigured' }));
 
       const masked = `••••••${payload.parentMobile.replace(/\D+/g, '').slice(-4)}`;
       const ov: StudentVerificationOverview = {
@@ -953,13 +1027,147 @@ export const api = {
       }
 
       return {
-        parentVerificationId: invites[token].id,
-        inviteExpiresAt: new Date(invites[token].expiresAt).toISOString(),
+        parentVerificationId: pvId,
+        inviteExpiresAt: new Date(expiresAt).toISOString(),
         maskedParentMobile: masked,
         sandboxPortalInviteToken: token,
+        consentReplyToken,
+        emailDispatched: clientMail.dispatched,
+        emailDeliveryMode: clientMail.mode,
         user: updated,
       };
     }
+  },
+
+  async respondToParentConsentEmail(
+    token: string,
+    decision: 'yes' | 'no'
+  ): Promise<{
+    ok: boolean;
+    consentStatus: 'APPROVED' | 'REJECTED';
+    studentAccountStatus: UserAccount['accountStatus'];
+    studentId: string;
+    studentName: string;
+    studentUsername: string;
+  }> {
+    const broadcastDecision = (studentId: string, consentStatus: 'APPROVED' | 'REJECTED') => {
+      const signal = {
+        type: 'PARENT_CONSENT_DECISION',
+        studentId,
+        consentStatus,
+        ts: Date.now(),
+      };
+      try {
+        localStorage.setItem('teenstack_parent_consent_signal', JSON.stringify(signal));
+      } catch {
+        // ignore storage restrictions
+      }
+      try {
+        if ('BroadcastChannel' in window) {
+          const ch = new BroadcastChannel('teenstack_parent_consent');
+          ch.postMessage(signal);
+          ch.close();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    if (!token.startsWith('st_')) {
+      const res = await request<{
+        ok: boolean;
+        consentStatus: 'APPROVED' | 'REJECTED';
+        studentAccountStatus: UserAccount['accountStatus'];
+        studentId: string;
+        studentName: string;
+        studentUsername: string;
+      }>('/api/verification/parent/email-reply', {
+        method: 'POST',
+        body: JSON.stringify({ token, decision }),
+      });
+      if (res.consentStatus === 'REJECTED') {
+        const activeUid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY);
+        if (activeUid === res.studentId) {
+          setStoredToken('');
+          localStorage.removeItem(STATIC_CURRENT_USER_ID_KEY);
+        }
+      }
+      broadcastDecision(res.studentId, res.consentStatus);
+      return res;
+    }
+
+    let decoded: {
+      uid: string;
+      pvId: string;
+      inv: string;
+      name: string;
+      handle: string;
+      exp: number;
+    };
+    try {
+      decoded = JSON.parse(decodeURIComponent(atob(token.slice(3))));
+    } catch {
+      throw new Error('Invalid parental consent reply link.');
+    }
+
+    if (decoded.exp <= Date.now()) {
+      throw new Error('This parental consent link has expired (30-minute security limit).');
+    }
+
+    const consentStatus: 'APPROVED' | 'REJECTED' =
+      decision === 'yes' ? 'APPROVED' : 'REJECTED';
+    const nextAcctStatus: UserAccount['accountStatus'] =
+      consentStatus === 'APPROVED' ? 'ACTIVE' : 'PARENT_REJECTED';
+
+    const users = getStaticUsers();
+    const uIdx = users.findIndex((u) => u.id === decoded.uid);
+    if (uIdx >= 0) {
+      const prev = users[uIdx];
+      const ov: StudentVerificationOverview = {
+        ...(prev.verificationOverview || {
+          accountStatus: nextAcctStatus,
+          verifiedAgeBand: 'VERIFIED_13_17',
+          environmentMode: 'sandbox_mock',
+          productionActivationDisabled: true,
+          ageVerification: null,
+          parentVerification: null,
+          parentalConsent: null,
+        }),
+        accountStatus: nextAcctStatus,
+        parentalConsent: {
+          consentTransactionId: `csnt_${Date.now()}`,
+          status: consentStatus,
+          consentVersion: 'DPDP-TEENSTACK-CONSENT-v2026.1',
+          consentTimestamp: new Date().toISOString(),
+        },
+      };
+      users[uIdx] = {
+        ...prev,
+        accountStatus: nextAcctStatus,
+        verifiedAgeBand: 'VERIFIED_13_17',
+        verificationOverview: ov,
+      };
+      saveJson(STATIC_USERS_KEY, users);
+    }
+
+    if (consentStatus === 'REJECTED') {
+      const activeUid = localStorage.getItem(STATIC_CURRENT_USER_ID_KEY);
+      if (activeUid === decoded.uid) {
+        setStoredToken('');
+        localStorage.removeItem(STATIC_CURRENT_USER_ID_KEY);
+      }
+    }
+
+    broadcastDecision(decoded.uid, consentStatus);
+
+    return {
+      ok: true,
+      consentStatus,
+      studentAccountStatus: nextAcctStatus,
+      studentId: decoded.uid,
+      studentName: decoded.name || 'Student',
+      studentUsername: decoded.handle || 'student',
+    };
   },
 
   async exchangeParentInviteToken(inviteToken: string): Promise<{

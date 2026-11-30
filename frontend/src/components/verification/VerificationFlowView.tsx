@@ -1,4 +1,4 @@
-import { useState, useEffect, type FormEvent } from 'react';
+import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ShieldCheck,
@@ -12,12 +12,17 @@ import {
   ExternalLink,
   LogOut,
   ArrowRight,
-  Copy,
-  Check,
   Trash2,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
 import { SPRINGS } from '../../lib/tokens';
 import { api } from '../../lib/api';
+import {
+  validateStudentEmailSync,
+  verifyStudentEmailDeliverability,
+} from '../../lib/emailValidation';
+import { validateGenuinePhoneNumber } from '../../lib/phoneValidation';
 import type { UserAccount } from '../../types';
 
 /**
@@ -58,26 +63,43 @@ export function VerificationFlowView({
   user,
   onUpdateUser,
   onProceedAfterApproval,
-  onOpenParentPortalWithToken,
   onLogout,
 }: VerificationFlowViewProps) {
   const [viewTab, setViewTab] = useState<'pending_overview' | 'age_interface'>('pending_overview');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [statusBanner, setStatusBanner] = useState('');
 
-  // Parent invitation inputs (only used when VERIFIED_13_17)
+  // Parent verification inputs & anti-tempmail / anti-fake-phone validation state
   const [parentEmail, setParentEmail] = useState('');
   const [parentMobile, setParentMobile] = useState('');
-  const [sandboxInviteToken, setSandboxInviteToken] = useState('');
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [sentParentEmail, setSentParentEmail] = useState('');
+
+  const parentEmailRef = useRef<HTMLInputElement | null>(null);
+  const parentMobileRef = useRef<HTMLInputElement | null>(null);
+  const parentEmailSeqRef = useRef(0);
+
+  const [parentEmailEdited, setParentEmailEdited] = useState(false);
+  const [parentEmailStatus, setParentEmailStatus] = useState<
+    'idle' | 'checking' | 'valid' | 'invalid'
+  >('idle');
+  const [parentEmailError, setParentEmailError] = useState('');
+  const [parentEmailSuggestion, setParentEmailSuggestion] = useState('');
+
+  const [parentMobileEdited, setParentMobileEdited] = useState(false);
+  const [parentMobileStatus, setParentMobileStatus] = useState<'idle' | 'valid' | 'invalid'>(
+    'idle'
+  );
+  const [parentMobileError, setParentMobileError] = useState('');
 
   const overview = user.verificationOverview;
   const accountStatus = user.accountStatus || overview?.accountStatus || 'PENDING_VERIFICATION';
   const verifiedAgeBand = user.verifiedAgeBand || overview?.verifiedAgeBand || 'UNVERIFIED';
-  const isSandboxMode = (overview?.environmentMode || 'sandbox_mock') === 'sandbox_mock';
   const ageSessionPending = overview?.ageVerification?.status === 'PENDING';
   const hostedUrl = overview?.ageVerification?.hostedUrl || '';
+  const awaitingParentReply =
+    verifiedAgeBand === 'VERIFIED_13_17' &&
+    Boolean(sentParentEmail || overview?.parentVerification?.initiated) &&
+    accountStatus === 'AGE_VERIFIED_AWAITING_PARENT';
 
   useEffect(() => {
     let cancelled = false;
@@ -92,6 +114,88 @@ export function VerificationFlowView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Automatically route as soon as parent replies Yes (ACTIVE -> Profile Setup) or No (PARENT_REJECTED -> Landing Page)
+  useEffect(() => {
+    if (accountStatus === 'PARENT_REJECTED') {
+      onLogout();
+      return;
+    }
+    if (verifiedAgeBand === 'VERIFIED_13_17' && accountStatus === 'ACTIVE') {
+      onProceedAfterApproval();
+    }
+  }, [accountStatus, verifiedAgeBand, onLogout, onProceedAfterApproval]);
+
+  // Live polling & BroadcastChannel / storage listener while awaiting parent Yes/No email response
+  useEffect(() => {
+    if (!awaitingParentReply) return;
+
+    let stopped = false;
+
+    const checkLatestConsent = async () => {
+      try {
+        const res = await api.getVerificationStatus();
+        if (stopped) return;
+        const nextStatus = res.user.accountStatus || res.overview?.accountStatus;
+        if (nextStatus === 'PARENT_REJECTED') {
+          onLogout();
+          return;
+        }
+        onUpdateUser(res.user);
+        if (nextStatus === 'ACTIVE') {
+          onProceedAfterApproval();
+        }
+      } catch (err: any) {
+        if (stopped) return;
+        // Session deleted after parent rejected registration -> return to landing page
+        if (err?.status === 401) {
+          onLogout();
+        }
+      }
+    };
+
+    const handleSignalPayload = (payload: any) => {
+      if (!payload || payload.type !== 'PARENT_CONSENT_DECISION') return;
+      if (payload.studentId && payload.studentId !== user.id) return;
+      if (payload.consentStatus === 'REJECTED') {
+        onLogout();
+      } else if (payload.consentStatus === 'APPROVED') {
+        void checkLatestConsent();
+      }
+    };
+
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === 'teenstack_parent_consent_signal' && ev.newValue) {
+        try {
+          handleSignalPayload(JSON.parse(ev.newValue));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    let channel: BroadcastChannel | null = null;
+    try {
+      if ('BroadcastChannel' in window) {
+        channel = new BroadcastChannel('teenstack_parent_consent');
+        channel.onmessage = (ev) => handleSignalPayload(ev.data);
+      }
+    } catch {
+      channel = null;
+    }
+
+    const pollTimer = window.setInterval(() => {
+      void checkLatestConsent();
+    }, 2000);
+
+    return () => {
+      stopped = true;
+      window.removeEventListener('storage', onStorage);
+      window.clearInterval(pollTimer);
+      channel?.close();
+    };
+  }, [awaitingParentReply, user.id, onLogout, onProceedAfterApproval, onUpdateUser]);
 
   const handleStartAgeVerification = async () => {
     setBusy(true);
@@ -156,22 +260,112 @@ export function VerificationFlowView({
     }
   };
 
+  const validateParentEmailField = async (candidateEmail: string): Promise<boolean> => {
+    const clean = candidateEmail.trim().toLowerCase();
+    if (clean && clean === (user.email || '').trim().toLowerCase()) {
+      const msg = "Parent's email address cannot match your own student email address.";
+      parentEmailRef.current?.setCustomValidity(msg);
+      setParentEmailStatus('invalid');
+      setParentEmailError(msg);
+      setParentEmailSuggestion('');
+      return false;
+    }
+
+    const syncRes = validateStudentEmailSync(candidateEmail);
+    if (!syncRes.valid) {
+      const msg = syncRes.error || "Please enter your parent's real email address.";
+      parentEmailRef.current?.setCustomValidity(msg);
+      setParentEmailStatus('invalid');
+      setParentEmailError(msg);
+      setParentEmailSuggestion(syncRes.suggestion || '');
+      return false;
+    }
+
+    parentEmailRef.current?.setCustomValidity('');
+    setParentEmailStatus('checking');
+    setParentEmailError('');
+    setParentEmailSuggestion('');
+
+    const seq = ++parentEmailSeqRef.current;
+    const asyncRes = await verifyStudentEmailDeliverability(candidateEmail);
+    if (seq !== parentEmailSeqRef.current) {
+      return asyncRes.valid;
+    }
+
+    if (!asyncRes.valid) {
+      const msg = asyncRes.error || "Please enter your parent's active email address.";
+      parentEmailRef.current?.setCustomValidity(msg);
+      setParentEmailStatus('invalid');
+      setParentEmailError(msg);
+      setParentEmailSuggestion(asyncRes.suggestion || '');
+      return false;
+    }
+
+    parentEmailRef.current?.setCustomValidity('');
+    setParentEmailStatus('valid');
+    setParentEmailError('');
+    setParentEmailSuggestion('');
+    return true;
+  };
+
+  const validateParentMobileField = (candidatePhone: string): boolean => {
+    const normDigits = (s: string) =>
+      s
+        .replace(/\D+/g, '')
+        .replace(/^0(?=\d{10}$)/, '')
+        .replace(/^91(?=\d{10}$)/, '');
+
+    const studentDigits = normDigits(user.rawPhone || '');
+    const parentDigits = normDigits(candidatePhone);
+    if (studentDigits && parentDigits && studentDigits === parentDigits) {
+      const msg = "Parent's phone number cannot match your own student mobile number.";
+      parentMobileRef.current?.setCustomValidity(msg);
+      setParentMobileStatus('invalid');
+      setParentMobileError(msg);
+      return false;
+    }
+
+    const check = validateGenuinePhoneNumber(candidatePhone, "parent's mobile number");
+    if (!check.valid) {
+      const msg = check.error || "Please enter your parent's real mobile number.";
+      parentMobileRef.current?.setCustomValidity(msg);
+      setParentMobileStatus('invalid');
+      setParentMobileError(msg);
+      return false;
+    }
+
+    parentMobileRef.current?.setCustomValidity('');
+    setParentMobileStatus('valid');
+    setParentMobileError('');
+    return true;
+  };
+
   const handleSendParentInvite = async (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
     setErrorMsg('');
+
+    const emailOk = await validateParentEmailField(parentEmail);
+    if (!emailOk) {
+      parentEmailRef.current?.focus();
+      return;
+    }
+
+    const phoneOk = validateParentMobileField(parentMobile);
+    if (!phoneOk) {
+      parentMobileRef.current?.focus();
+      return;
+    }
+
+    setBusy(true);
     try {
       const res = await api.inviteParentVerification({
         parentEmail: parentEmail.trim(),
         parentMobile: parentMobile.trim(),
       });
+      setSentParentEmail(parentEmail.trim().toLowerCase());
       onUpdateUser(res.user);
-      if (res.sandboxPortalInviteToken) {
-        setSandboxInviteToken(res.sandboxPortalInviteToken);
-      }
-      setStatusBanner('Single-use 30-minute parent verification invite generated.');
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to send parent verification invite.');
+      setErrorMsg(err.message || 'Failed to send parental consent email.');
     } finally {
       setBusy(false);
     }
@@ -273,16 +467,6 @@ export function VerificationFlowView({
           className="mt-4 rounded-2xl border border-rose-500/40 bg-rose-500/12 p-3.5 text-xs text-rose-200"
         >
           {errorMsg}
-        </div>
-      )}
-
-      {statusBanner && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mt-4 rounded-2xl border border-[#27D9D0]/35 bg-[#27D9D0]/10 p-3 text-xs text-[#27D9D0]"
-        >
-          {statusBanner}
         </div>
       )}
 
@@ -579,33 +763,34 @@ export function VerificationFlowView({
                   </button>
                 </div>
               ) : (
-                /* Student is VERIFIED_13_17 -> Must invite separate Parent / Legal Guardian */
+                /* Student is VERIFIED_13_17 -> Enter Parent Email & Mobile and Verify */
                 <div className="space-y-4 rounded-2xl border border-[#258BFF]/35 bg-[#080910]/85 p-4 sm:p-5">
                   <div>
                     <div className="text-sm font-bold text-white">
-                      Step 3: Send Separate Parent / Legal Guardian Verification Link
+                      Step 3: Parent / Legal Guardian Consent Verification
                     </div>
                     <p className="mt-1 text-xs text-[#A5A9BC]">
-                      Under India&apos;s DPDP Act &amp; TeenStack policy, a parent or legal guardian must independently verify their adult identity, establish parental authority, and explicitly approve your registration.{' '}
-                      <strong className="text-white">
-                        You cannot enter your own mobile number or email address.
-                      </strong>
+                      Enter your parent or legal guardian&apos;s email address and mobile number and press{' '}
+                      <strong className="text-white">Verify</strong>. We&apos;ll immediately send them a consent email with{' '}
+                      <strong className="text-white">Yes</strong> and <strong className="text-white">No</strong> options.
                     </p>
                   </div>
 
-                  {overview?.parentVerification && (
-                    <div className="rounded-xl border border-white/10 bg-[#111426] p-3 text-xs text-[#A5A9BC]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          Parent Invite ({overview.parentVerification.maskedParentMobile}):
-                        </span>
-                        <span className="font-semibold text-[#27D9D0]">
-                          {overview.parentVerification.inviteConsumed
-                            ? `Session Active · Adult Check: ${overview.parentVerification.adultVerificationStatus}`
-                            : overview.parentVerification.inviteExpired
-                            ? 'Link Expired — Send Fresh Link Below'
-                            : 'Sent · Waiting for Parent'}
-                        </span>
+                  {awaitingParentReply && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="flex items-start gap-2.5 rounded-xl border border-[#258BFF]/35 bg-[#111426] p-3.5 text-xs text-[#CBD0E2]"
+                    >
+                      <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#27D9D0]" />
+                      <div>
+                        <div className="font-semibold text-white">
+                          Consent email sent{sentParentEmail ? ` to ${sentParentEmail}` : ''} · Waiting for Parent Reply
+                        </div>
+                        <p className="mt-0.5 text-[#A5A9BC]">
+                          As soon as your parent presses <strong className="text-white">Yes</strong>, your sign-up will complete and move to Profile Setup. If they press{' '}
+                          <strong className="text-white">No</strong>, registration cancels and returns to the landing page.
+                        </p>
                       </div>
                     </div>
                   )}
@@ -615,83 +800,194 @@ export function VerificationFlowView({
                       <label htmlFor="parent-invite-email" className="mb-1 block text-xs font-medium text-white">
                         Parent / Guardian Email
                       </label>
-                      <input
-                        id="parent-invite-email"
-                        name="parent_email"
-                        type="email"
-                        required
-                        spellCheck={false}
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        value={parentEmail}
-                        onChange={(e) => setParentEmail(e.target.value)}
-                        placeholder="parent.guardian@example.com"
-                        className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] px-3.5 py-2 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#258BFF] sm:text-sm"
-                      />
+                      <div className="relative">
+                        <input
+                          ref={parentEmailRef}
+                          id="parent-invite-email"
+                          name="parent_email"
+                          type="email"
+                          required
+                          spellCheck={false}
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          value={parentEmail}
+                          aria-invalid={parentEmailStatus === 'invalid' ? 'true' : 'false'}
+                          aria-describedby={
+                            parentEmailStatus === 'invalid' ? 'parent-email-error' : undefined
+                          }
+                          data-email-verified={parentEmailStatus === 'valid' ? 'true' : undefined}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setParentEmail(val);
+                            setParentEmailEdited(true);
+                            parentEmailSeqRef.current++;
+                            parentEmailRef.current?.setCustomValidity('');
+                            if (parentEmailStatus === 'invalid') {
+                              const sync = validateStudentEmailSync(val);
+                              if (
+                                sync.valid &&
+                                val.trim().toLowerCase() !== (user.email || '').trim().toLowerCase()
+                              ) {
+                                setParentEmailStatus('idle');
+                                setParentEmailError('');
+                                setParentEmailSuggestion('');
+                              }
+                            } else if (parentEmailStatus !== 'idle') {
+                              setParentEmailStatus('idle');
+                            }
+                          }}
+                          onBlur={() => {
+                            if (!parentEmailEdited && !parentEmail.trim()) return;
+                            if (!parentEmail.trim()) {
+                              const msg = "Please enter your parent's email address.";
+                              parentEmailRef.current?.setCustomValidity(msg);
+                              setParentEmailStatus('invalid');
+                              setParentEmailError(msg);
+                              setParentEmailSuggestion('');
+                              return;
+                            }
+                            void validateParentEmailField(parentEmail);
+                          }}
+                          placeholder="parent@gmail.com"
+                          className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] py-2 pr-10 pl-3.5 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#258BFF] sm:text-sm"
+                        />
+                        {parentEmailStatus === 'checking' && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[#258BFF]"
+                          >
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          </span>
+                        )}
+                        {parentEmailStatus === 'valid' && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[#27D9D0]"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                          </span>
+                        )}
+                        {parentEmailStatus === 'invalid' && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-rose-400"
+                          >
+                            <AlertCircle className="h-4 w-4" />
+                          </span>
+                        )}
+                      </div>
+                      {parentEmailStatus === 'invalid' && parentEmailError && (
+                        <div id="parent-email-error" className="mt-1 space-y-1.5 text-xs text-rose-400">
+                          <div className="flex items-start gap-1.5">
+                            <span role="img" aria-label="Error" className="mt-0.5 shrink-0">
+                              <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            </span>
+                            <span>{parentEmailError}</span>
+                          </div>
+                          {parentEmailSuggestion && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setParentEmail(parentEmailSuggestion);
+                                setParentEmailEdited(true);
+                                parentEmailRef.current?.setCustomValidity('');
+                                setParentEmailSuggestion('');
+                                setParentEmailError('');
+                                void validateParentEmailField(parentEmailSuggestion);
+                                parentEmailRef.current?.focus();
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#27D9D0]/45 bg-[#27D9D0]/12 px-2.5 py-1 text-[11px] font-semibold text-[#27D9D0] hover:bg-[#27D9D0]/22"
+                            >
+                              <span>Did you mean {parentEmailSuggestion}?</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div>
                       <label htmlFor="parent-invite-mobile" className="mb-1 block text-xs font-medium text-white">
                         Parent / Guardian Mobile
                       </label>
-                      <input
-                        id="parent-invite-mobile"
-                        name="parent_mobile"
-                        type="tel"
-                        required
-                        value={parentMobile}
-                        onChange={(e) => setParentMobile(e.target.value)}
-                        placeholder="+91 98111 22334"
-                        className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] px-3.5 py-2 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#258BFF] sm:text-sm"
-                      />
+                      <div className="relative">
+                        <input
+                          ref={parentMobileRef}
+                          id="parent-invite-mobile"
+                          name="parent_mobile"
+                          type="tel"
+                          required
+                          value={parentMobile}
+                          aria-invalid={parentMobileStatus === 'invalid' ? 'true' : 'false'}
+                          aria-describedby={
+                            parentMobileStatus === 'invalid' ? 'parent-mobile-error' : undefined
+                          }
+                          data-email-verified={parentMobileStatus === 'valid' ? 'true' : undefined}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setParentMobile(val);
+                            setParentMobileEdited(true);
+                            parentMobileRef.current?.setCustomValidity('');
+                            if (parentMobileStatus === 'invalid') {
+                              const check = validateGenuinePhoneNumber(
+                                val,
+                                "parent's mobile number"
+                              );
+                              if (check.valid) {
+                                setParentMobileStatus('idle');
+                                setParentMobileError('');
+                              }
+                            } else if (parentMobileStatus !== 'idle') {
+                              setParentMobileStatus('idle');
+                            }
+                          }}
+                          onBlur={() => {
+                            if (!parentMobileEdited && !parentMobile.trim()) return;
+                            validateParentMobileField(parentMobile);
+                          }}
+                          placeholder="+91 98111 22334"
+                          className="ts-input min-h-[48px] w-full rounded-xl border border-white/14 bg-[#0B0E1D] py-2 pr-10 pl-3.5 text-base text-white placeholder:text-[#A5A9BC]/45 focus:border-[#258BFF] sm:text-sm"
+                        />
+                        {parentMobileStatus === 'valid' && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[#27D9D0]"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                          </span>
+                        )}
+                        {parentMobileStatus === 'invalid' && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-rose-400"
+                          >
+                            <AlertCircle className="h-4 w-4" />
+                          </span>
+                        )}
+                      </div>
+                      {parentMobileStatus === 'invalid' && parentMobileError && (
+                        <div
+                          id="parent-mobile-error"
+                          className="mt-1 flex items-start gap-1.5 text-xs text-rose-400"
+                        >
+                          <span role="img" aria-label="Error" className="mt-0.5 shrink-0">
+                            <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                          <span>{parentMobileError}</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="sm:col-span-2">
                       <button
                         type="submit"
                         disabled={busy}
-                        className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-gradient-to-r from-[#743BFF] to-[#258BFF] px-5 py-2.5 text-xs font-semibold text-white sm:text-sm"
+                        className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-gradient-to-r from-[#743BFF] to-[#258BFF] px-6 py-2.5 text-xs font-semibold text-white shadow-[0_10px_24px_-6px_rgba(116,59,255,0.75)] sm:text-sm"
                       >
                         <Send className="h-4 w-4" />
-                        <span>Send Single-Use Parent Verification Link (30m TTL)</span>
+                        <span>Verify</span>
                       </button>
                     </div>
                   </form>
-
-                  {/* Direct Parent Portal link */}
-                  {sandboxInviteToken && isSandboxMode && (
-                    <div className="space-y-2 rounded-2xl border border-[#27D9D0]/40 bg-[#27D9D0]/10 p-3.5 text-xs">
-                      <div className="font-bold text-[#27D9D0]">
-                        Single-Use Parent Portal Invite Ready
-                      </div>
-                      <p className="text-white/85">
-                        Open or copy the single-use verification link below for your parent or legal guardian:
-                      </p>
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => onOpenParentPortalWithToken(sandboxInviteToken)}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#27D9D0] px-4 py-2 text-xs font-bold text-[#080910]"
-                        >
-                          <span>Open Parent Verification Portal</span>
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const url = `${window.location.origin}${window.location.pathname}#/parent-portal?invite=${sandboxInviteToken}`;
-                            navigator.clipboard?.writeText(url).catch(() => {});
-                            setCopiedLink(true);
-                            setTimeout(() => setCopiedLink(false), 1800);
-                          }}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/20 bg-[#080910] px-3.5 py-2 text-xs font-semibold text-white"
-                        >
-                          {copiedLink ? <Check className="h-3.5 w-3.5 text-[#27D9D0]" /> : <Copy className="h-3.5 w-3.5" />}
-                          <span>{copiedLink ? 'Copied Link' : 'Copy Invite URL'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 

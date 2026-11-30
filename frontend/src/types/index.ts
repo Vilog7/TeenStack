@@ -6,6 +6,7 @@ export type AppRoute =
   | 'privacy'
   | 'verification'
   | 'parent-portal'
+  | 'parent-consent-reply'
   | 'onboarding'
   | 'home'
   | 'posts'

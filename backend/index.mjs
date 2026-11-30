@@ -19,6 +19,8 @@ import {
   CURRENT_CONSENT_VERSION,
 } from './verification_engine.mjs';
 import { validateStudentEmail } from './email_validator.mjs';
+import { validateGenuinePhoneNumber } from './phone_validator.mjs';
+import { createParentConsentMailer } from './parent_consent_mailer.mjs';
 import { createBackendCompletionServices } from './backend_services.mjs';
 import { createPlatformDomainServices } from './platform_domains.mjs';
 import { createToinsEconomyService } from './toins_service.mjs';
@@ -108,6 +110,7 @@ export function createTeenStackServer({
   const cryptoCtx = createCryptoContext(env);
   const db = initializeDatabase({ dbPath, cryptoCtx, seedDemo });
   const signzyService = createSignzyAgeVerificationService(env);
+  const consentMailer = createParentConsentMailer(env);
   const engine = createVerificationEngine({ db, cryptoCtx, signzyService });
   const services = createBackendCompletionServices({ db, cryptoCtx, engine, uploadsDir });
   const domains = createPlatformDomainServices({ db, cryptoCtx, engine, services });
@@ -455,6 +458,12 @@ export function createTeenStackServer({
           skipDnsLookup: isTestEnv && !forceDns,
         });
         return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/api/auth/check-phone' && method === 'GET') {
+        if (!checkRateLimit(req, res, 'check_phone', 30, 60_000)) return;
+        const rawPhone = urlObj.searchParams.get('phone') || '';
+        return sendJson(res, 200, validateGenuinePhoneNumber(rawPhone));
       }
 
       if (pathname === '/api/auth/signup' && method === 'POST') {
@@ -885,16 +894,85 @@ export function createTeenStackServer({
         if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
         const body = await readJsonBody(req);
 
+        // First create invite (checks student age band, anti-self-collision 422, email format & genuine phone)
         const inviteRes = engine.createParentVerificationInvite({
           studentRow: auth.row,
           parentEmail: body.parentEmail,
           parentMobile: body.parentMobile,
         });
 
+        // Also enforce live DNS MX deliverability on parent email (blocks non-existent/random domains)
+        const mxEmailCheck = await validateStudentEmail(inviteRes.cleanParentEmail, {
+          skipDnsLookup: isTestEnv && !body.enforceDnsCheck,
+        });
+        if (!mxEmailCheck.valid) {
+          db.prepare('DELETE FROM parent_verifications WHERE id = ?').run(
+            inviteRes.parentVerificationId
+          );
+          return sendJson(res, 400, {
+            error: mxEmailCheck.error,
+            code: mxEmailCheck.code,
+            suggestion: mxEmailCheck.suggestion,
+          });
+        }
+
+        const publicWebBase = (env.PUBLIC_APP_URL || originBaseUrl).replace(/\/+$/, '');
+        const encodedReplyTok = encodeURIComponent(inviteRes.consentReplyToken);
+        const yesUrl = `${publicWebBase}/#/parent-consent-reply?token=${encodedReplyTok}&decision=yes`;
+        const noUrl = `${publicWebBase}/#/parent-consent-reply?token=${encodedReplyTok}&decision=no`;
+
+        const mailDispatch = await consentMailer.sendParentConsentEmail({
+          toEmail: inviteRes.cleanParentEmail,
+          studentName: auth.row.full_name,
+          studentUsername: auth.row.username,
+          yesUrl,
+          noUrl,
+        });
+
         const freshRow = db.prepare('SELECT * FROM users WHERE id = ?').get(auth.row.id);
         return sendJson(res, 201, {
-          ...inviteRes,
+          parentVerificationId: inviteRes.parentVerificationId,
+          inviteExpiresAt: inviteRes.inviteExpiresAt,
+          maskedParentMobile: inviteRes.maskedParentMobile,
+          sandboxPortalInviteToken: inviteRes.sandboxPortalInviteToken,
+          consentReplyToken: signzyService.isProd ? undefined : inviteRes.consentReplyToken,
+          emailDispatched: mailDispatch.dispatched,
+          emailDeliveryMode: mailDispatch.mode,
           user: sanitizeUser(freshRow),
+        });
+      }
+
+      if (
+        pathname === '/api/verification/parent/email-reply' &&
+        (method === 'POST' || method === 'GET')
+      ) {
+        if (!checkRateLimit(req, res, 'parent_email_reply', 15, 60_000)) return;
+        const body = method === 'POST' ? await readJsonBody(req) : {};
+        const replyToken =
+          String(body.token || urlObj.searchParams.get('token') || '').trim();
+        const decision =
+          String(body.decision || urlObj.searchParams.get('decision') || '').trim();
+
+        if (method === 'GET') {
+          const publicWebBase = (env.PUBLIC_APP_URL || originBaseUrl).replace(/\/+$/, '');
+          const redirectTarget = `${publicWebBase}/#/parent-consent-reply?token=${encodeURIComponent(
+            replyToken
+          )}&decision=${encodeURIComponent(decision)}`;
+          res.writeHead(302, {
+            ...SECURITY_HEADERS,
+            Location: redirectTarget,
+          });
+          res.end();
+          return;
+        }
+
+        const outcome = engine.processParentEmailConsentReply({
+          replyToken,
+          decision,
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          ...outcome,
         });
       }
 
@@ -2519,6 +2597,7 @@ export function createTeenStackServer({
     db,
     cryptoCtx,
     signzyService,
+    consentMailer,
     engine,
     services,
     domains,
@@ -2531,9 +2610,25 @@ export function createTeenStackServer({
   };
 }
 
-// Start server automatically when invoked directly via `node server/index.mjs`
+// Start server automatically when invoked directly via `node backend/index.mjs`
 const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
 if (invokedPath === __filename) {
+  const envFilePath = path.resolve(__dirname, '..', '.env');
+  if (fs.existsSync(envFilePath)) {
+    const rawEnv = fs.readFileSync(envFilePath, 'utf8');
+    for (const line of rawEnv.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq > 0) {
+        const key = trimmed.slice(0, eq).trim();
+        const val = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+        if (process.env[key] === undefined) {
+          process.env[key] = val;
+        }
+      }
+    }
+  }
   const PORT = Number(process.env.PORT || 3001);
   const { server, signzyService } = createTeenStackServer();
   server.listen(PORT, '127.0.0.1', () => {

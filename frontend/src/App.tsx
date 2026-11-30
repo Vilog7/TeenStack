@@ -6,6 +6,7 @@ import { AuthView } from './components/auth/AuthView';
 import { LegalDocumentView } from './components/legal/LegalDocumentView';
 import { VerificationFlowView } from './components/verification/VerificationFlowView';
 import { ParentPortalView } from './components/verification/ParentPortalView';
+import { ParentConsentReplyView } from './components/verification/ParentConsentReplyView';
 import { OnboardingView } from './components/onboarding/OnboardingView';
 import { AppShell } from './components/shell/AppShell';
 import { HomeView } from './components/pages/HomeView';
@@ -45,6 +46,7 @@ const VALID_ROUTES: AppRoute[] = [
   'privacy',
   'verification',
   'parent-portal',
+  'parent-consent-reply',
   'onboarding',
   'home',
   'posts',
@@ -59,19 +61,27 @@ const VALID_ROUTES: AppRoute[] = [
   'profile',
 ];
 
-function parseHashLocation(): { route: AppRoute | null; inviteToken: string } {
+function parseHashLocation(): {
+  route: AppRoute | null;
+  inviteToken: string;
+  consentDecision: string;
+} {
   const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
   const [pathPart, queryPart = ''] = rawHash.split('?');
   const params = new URLSearchParams(queryPart);
   const inviteToken = params.get('invite') || params.get('token') || '';
+  const consentDecision = params.get('decision') || '';
   const route = VALID_ROUTES.includes(pathPart as AppRoute) ? (pathPart as AppRoute) : null;
-  return { route, inviteToken };
+  return { route, inviteToken, consentDecision };
 }
 
 export function App() {
   const [route, setRoute] = useState<AppRoute>(() => parseHashLocation().route || 'landing');
   const [parentInviteToken, setParentInviteToken] = useState<string>(
     () => parseHashLocation().inviteToken
+  );
+  const [parentConsentDecision, setParentConsentDecision] = useState<string>(
+    () => parseHashLocation().consentDecision
   );
   const [user, setUser] = useState<UserAccount | null>(null);
   const [booting, setBooting] = useState(true);
@@ -169,13 +179,18 @@ export function App() {
   }, [hydrateInteractions]);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onHashOrPop = () => {
       const parsed = parseHashLocation();
       if (parsed.inviteToken) setParentInviteToken(parsed.inviteToken);
+      setParentConsentDecision(parsed.consentDecision);
       if (parsed.route) setRoute(parsed.route);
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', onHashOrPop);
+    window.addEventListener('hashchange', onHashOrPop);
+    return () => {
+      window.removeEventListener('popstate', onHashOrPop);
+      window.removeEventListener('hashchange', onHashOrPop);
+    };
   }, []);
 
   useEffect(() => {
@@ -183,10 +198,12 @@ export function App() {
       const initialLoc = parseHashLocation();
       if (
         initialLoc.route === 'parent-portal' ||
+        initialLoc.route === 'parent-consent-reply' ||
         initialLoc.route === 'terms' ||
         initialLoc.route === 'privacy'
       ) {
         if (initialLoc.inviteToken) setParentInviteToken(initialLoc.inviteToken);
+        if (initialLoc.consentDecision) setParentConsentDecision(initialLoc.consentDecision);
         setBooting(false);
         return;
       }
@@ -412,6 +429,7 @@ export function App() {
     isAccountVerifiedActive &&
     !mustCompleteSetup &&
     route !== 'parent-portal' &&
+    route !== 'parent-consent-reply' &&
     route !== 'verification' &&
     [
       'home',
@@ -440,6 +458,23 @@ export function App() {
               docType={route}
               onSwitchDoc={(next) => navigate(next)}
               onBackToSignup={() => navigate('signup')}
+            />
+          ) : route === 'parent-consent-reply' ? (
+            <ParentConsentReplyView
+              replyToken={parentInviteToken}
+              initialDecision={parentConsentDecision}
+              currentUser={user}
+              onApprovedProceedToSetup={(approvedUser) => {
+                setParentInviteToken('');
+                setParentConsentDecision('');
+                setUser(approvedUser);
+                navigate(approvedUser.onboardingCompleted ? 'home' : 'onboarding');
+              }}
+              onRejectedReturnToLanding={() => {
+                setParentInviteToken('');
+                setParentConsentDecision('');
+                void handleLogout();
+              }}
             />
           ) : route === 'parent-portal' ? (
             <ParentPortalView
